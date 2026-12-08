@@ -15,9 +15,10 @@ na webu se objeví nejpozději do týdne. Nic se nemusí stahovat ani nahrávat 
 Když se něco nesrovná (změní se formát dat, chybí rok, součty jsou mimo rozsah), workflow skončí chybou
 a na webu zůstanou předchozí data.
 
-**Jednou ročně (leden):** do [`data/inflace.csv`](data/inflace.csv) doplňte průměrnou roční míru inflace
-za uplynulý rok ([ČSÚ](https://csu.gov.cz/inflace-spotrebitelske-ceny)). Bez ní grafy po očištění o inflaci
-končí předchozím rokem.
+**Inflace** se stahuje také automaticky z [otevřených dat ČSÚ](https://csu.gov.cz/produkty/isc_cr) (sada CEN0101E,
+průměrná roční míra inflace od roku 2015). Nový rok přibude sám, jakmile ho ČSÚ v lednu zveřejní.
+[`data/inflace.csv`](data/inflace.csv) obsahuje starší roky 2010–2014, které v sadě nejsou, a slouží jako záloha,
+když ČSÚ není dostupný.
 
 ### Jak se čísla počítají
 - **Výdaje** = položky tříd 5 a 6, **příjmy** = třídy 1–4, vždy sloupec „výsledek od počátku roku“.

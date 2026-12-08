@@ -183,11 +183,36 @@ def rozvaha(y, m):
     return None
 
 
+CSU_ISC = "https://data.csu.gov.cz/opendata/sady/CEN0101E/distribuce/csv"
+
+
 def inflace():
+    """Průměrná roční míra inflace v % podle roků.
+    Roky od 2015 se stahují z otevřených dat ČSÚ (sada CEN0101E, indexy spotřebitelských cen), takže nový
+    rok přibude sám, jakmile ho ČSÚ v lednu zveřejní. data/inflace.csv drží starší roky, které v sadě nejsou,
+    a slouží jako záloha, když ČSÚ není dostupný."""
     f = ROOT / "data" / "inflace.csv"
-    if not f.exists():
-        return {}
-    return {r["rok"]: float(r["inflace_pct"]) for r in csv.DictReader(f.open(encoding="utf-8")) if r["inflace_pct"].strip()}
+    out = {r["rok"]: float(r["inflace_pct"]) for r in csv.DictReader(f.open(encoding="utf-8")) if r["inflace_pct"].strip()} if f.exists() else {}
+    try:
+        with urllib.request.urlopen(CSU_ISC, timeout=300) as r:
+            rd = csv.DictReader(io.TextIOWrapper(r, encoding="utf-8-sig"))
+            csu = {}
+            for row in rd:
+                if (row["Typ indexu"] == "Míra inflace" and row["CZCOICOP2.CZCOP1"] == "0" and not row["CZCOICOP2.CZCOP23"]
+                        and row["EKAKTIOCDS"] == "0" and row["UZ02P"] == "CZ" and re.fullmatch(r"\d{4}", row["CASMKMQRM12"])):
+                    csu[row["CASMKMQRM12"]] = float(row["Hodnota"])
+    except Exception as e:
+        log(f"UPOZORNĚNÍ: inflaci z ČSÚ nejde načíst ({e}); použita jen data/inflace.csv")
+        return out
+    if not csu:
+        log("UPOZORNĚNÍ: v datech ČSÚ nenalezena roční míra inflace (změnila se struktura sady?); použita jen data/inflace.csv")
+        return out
+    for y, v in csu.items():
+        if y in out and abs(out[y] - v) > 0.05:
+            log(f"UPOZORNĚNÍ: inflace {y}: ČSÚ {v} %, data/inflace.csv {out[y]} %; použita hodnota ČSÚ")
+        out[y] = v
+    log(f"inflace ČSÚ: {min(csu)}–{max(csu)}, poslední rok {max(csu)} {csu[max(csu)]} %")
+    return dict(sorted(out.items()))
 
 
 def main():
