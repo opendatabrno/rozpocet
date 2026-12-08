@@ -90,6 +90,12 @@ function hover(k, svg) {
     const off = () => { svg.classList.remove('dim'); e.classList.remove('on'); k.info.innerHTML = '&nbsp;'; };
     e.onmouseenter = on; e.onmouseleave = off; e.onclick = on;
   });
+  /* spojnicové grafy: najetí na rok ukáže svislou čáru a body toho roku, nic nezešedne */
+  svg.querySelectorAll('.rok').forEach(e => {
+    const on = () => { svg.querySelectorAll('.rok.on').forEach(x => x.classList.remove('on')); e.classList.add('on'); k.info.textContent = e.dataset.t; };
+    const off = () => { e.classList.remove('on'); k.info.innerHTML = '&nbsp;'; };
+    e.onmouseenter = on; e.onmouseleave = off; e.onclick = on;
+  });
 }
 function sel(k, opts, val, fn, label, parent) {
   const s = document.createElement('select'); if (label) s.setAttribute('aria-label', label);
@@ -134,13 +140,17 @@ function cary(k, ys, series, o = {}) {
   series.forEach(se => {
     const pts = se.v.map((v, j) => v == null ? null : [X(j), YY(v), v, ys[j]]).filter(Boolean);
     if (!pts.length) return;
-    s += `<g class="bar" data-t="${esc(se.tip || (se.name + ': ' + pts.map(p => p[3] + ' ' + se.fmt(p[2])).join(' · ')))}"><title>${esc(se.name)}</title>
+    s += `<g class="${o.roky ? 'rada' : 'bar'}" data-t="${esc(se.tip || (se.name + ': ' + pts.map(p => p[3] + ' ' + se.fmt(p[2])).join(' · ')))}"><title>${esc(se.name)}</title>
 <polyline points="${pts.map(p => p[0] + ',' + p[1]).join(' ')}" fill="none" stroke="${se.c}" stroke-width="${se.w || 3.5}" stroke-linejoin="round" stroke-linecap="round"/>
 ${pts.map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="${se.r || 4.5}" fill="${se.c}" stroke="${C('bg')}" stroke-width="2"><title>${p[3]}: ${se.fmt(p[2])}</title></circle>`).join('')}</g>`;
     const p = pts[pts.length - 1]; ends.push({ y: p[1], t: se.fmt(p[2]) + ' ' + se.name, c: se.c });
   });
   popisky(ends, T, ph).forEach(e => s += `<text x="${W - R + 10}" y="${e.y + 4}" font-size="13" font-weight="600" fill="${C('fg')}"><tspan fill="${e.c}">●</tspan> ${esc(e.t.length > 26 ? e.t.slice(0, 25) + '…' : e.t)}</text>`);
-  if (o.roky) ys.forEach((y, j) => s += `<g class="bar" data-t="${esc(o.roky(y, j))}"><rect x="${X(j) - pw / n / 2}" y="${T}" width="${pw / n}" height="${ph}" fill="${C('bg')}" fill-opacity="0"/></g>`);
+  if (o.roky) ys.forEach((y, j) => {
+    const body = series.filter(se => se.v[j] != null).map(se => `<circle cx="${X(j)}" cy="${YY(se.v[j])}" r="7" fill="${se.c}" stroke="${C('bg')}" stroke-width="2.5"/>`).join('');
+    s += `<g class="rok" data-t="${esc(o.roky(y, j))}"><rect x="${X(j) - pw / n / 2}" y="${T}" width="${pw / n}" height="${ph}" fill="${C('bg')}" fill-opacity="0"/>
+<g class="vod"><line x1="${X(j)}" x2="${X(j)}" y1="${T}" y2="${T + ph}" stroke="${C('axis')}" stroke-dasharray="3 3"/>${body}</g></g>`;
+  });
   if (!series.length) s += `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" font-size="16" fill="${C('mut')}">Vyberte oblasti nahoře</text>`;
   const svg = svgEl(k, W, H); svg.innerHTML = s; hover(k, svg);
 }
@@ -299,9 +309,10 @@ function vyvoj(k, abs) {
   }
   function draw() {
     cary(k, Y, on.map(i => ({ name: D.O[i].s, tipn: D.O[i].n, c: CL[i], v: Y.map(y => gv(y, i)), fmt: fm })).map(s => ({ ...s, tip: s.tipn + ': ' + Y.map((y, j) => y + ' ' + fm(s.v[j])).join(' · ') })),
-      { osa: v => abs ? cz(v, v < 10 && v ? 1 : 0) + ' mld.' : Math.round(v) + ' Kč', min: abs ? 0.1 : 10 });
+      { osa: v => abs ? cz(v, v < 10 && v ? 1 : 0) + ' mld.' : Math.round(v) + ' Kč', min: abs ? 0.1 : 10,
+        roky: on.length ? (y => `${y}: ` + on.map(i => `${D.O[i].s} ${fm(gv(y, i))}`).join(' · ')) : null });
   }
-  k.hint.textContent = (abs ? 'Jak číst: čáry ukazují skutečnou výši výdajů v miliardách korun (v běžných cenách, bez očištění o inflaci).' : 'Jak číst: čáry ukazují, kolik korun z každé tisícikoruny výdajů šlo na vybranou oblast.') + ' Oblasti přidáte nebo uberete kliknutím na štítky nahoře, po najetí na čáru se zobrazí hodnoty za všechny roky.';
+  k.hint.textContent = (abs ? 'Jak číst: čáry ukazují skutečnou výši výdajů v miliardách korun (v běžných cenách, bez očištění o inflaci).' : 'Jak číst: čáry ukazují, kolik korun z každé tisícikoruny výdajů šlo na vybranou oblast.') + ' Oblasti přidáte nebo uberete kliknutím na štítky nahoře, po najetí na rok se zobrazí hodnoty vybraných oblastí.';
   k.foot.innerHTML = D.zdroj + ' ' + (abs ? 'Skutečné výdaje v běžných cenách.' : 'Kč z každých 1000 Kč skutečných výdajů.') + (D.PY ? ` Neúplný rok ${D.PY} v grafu není.` : '') + ' Oddíl Ostatní činnosti mění vykazování mezi 2014 a 2015.';
   chips(); draw();
 }
