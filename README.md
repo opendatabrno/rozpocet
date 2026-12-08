@@ -45,8 +45,8 @@ když ČSÚ není dostupný.
 | `brno-grafy.html?graf=inflace` | **Víc korun, nebo víc peněz?** výdaje v běžných a stálých cenách | 750 |
 | `brno-grafy.html?graf=rust` | **Kde výdaje rostly i po inflaci** (`&od=2015&do=2025`) | 960 |
 
-Dashboard otevře zvolený graf podle `#graf` nebo `?graf=` (např. `brno-dashboard.html#plan`), `?mira=tisic` zapne přepočet na 1000 Kč.
-Výchozí jsou skutečné částky v miliardách korun.
+Dashboard otevře zvolený graf podle `#graf` nebo `?graf=` (např. `brno-dashboard.html#plan`), `?mira=kc` vypne přepočet na 1000 Kč.
+Výchozí je přepočet na každou tisícikorunu, po odškrtnutí přepínače se ukážou skutečné částky v miliardách korun.
 
 Pod každým grafem je **stažení** obrázku (PNG, SVG, s nadpisem a zdrojem) a dat zobrazených v grafu (CSV).
 Pod dashboardem jsou ke stažení kompletní data (výdaje podle oblastí a příjmy, výdaje a inflace po letech).
