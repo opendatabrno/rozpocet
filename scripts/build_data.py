@@ -1,111 +1,243 @@
 #!/usr/bin/env python3
-"""Sestaví data.json z exportů Monitoru Státní pokladny ve složce data/.
+"""Sestaví data.json z otevřených dat MONITORu Státní pokladny (výkaz FIN 2-12 M, plnění rozpočtu ÚSC).
 
-Povinné:  Odvětvový rozklikávací rozpočet pro výdaje   (název souboru končí RRRR-MM.xlsx)  -> výdaje podle oddílů
-Volitelné: Souhrnný rozklikávací rozpočet               (v názvu slovo "Souhrnný", konec RRRR-MM.xlsx) -> celkové příjmy
-Pro každý rok a typ se použije soubor s nejvyšším měsícem. Částky ve výstupu jsou v tis. Kč, vždy SKUTEČNOST
-(sch = schválený rozpočet, sk = skutečnost, z = Kč z každých 1000 Kč skutečných výdajů, prij = skutečné příjmy).
+Skript se zeptá katalogu MONITORu, jaké měsíční extrakty existují, pro každý rok vezme ten nejnovější,
+stáhne ho (zip, 15–30 MB) a vybere z něj řádky Statutárního města Brna. Stažené soubory si ukládá do
+.cache/ (není v gitu), takže při dalším spuštění stahuje jen to, co je nové.
+
+Výstup (částky v tis. Kč, vždy po konsolidaci, tj. bez převodů mezi vlastními účty a fondy města):
+  ob    oblasti (oddíly odvětvového třídění)          s = krátký název, n = plný název
+  yrs   roky, mes = poslední měsíc v datech za rok (12 = celý rok)
+  sch   schválený rozpočet výdajů po oblastech, sk = skutečné výdaje po oblastech
+  z     Kč z každých 1000 Kč skutečných výdajů
+  prij  skutečné příjmy celkem (třídy 1–4), psch = schválené příjmy, pmes = měsíc příjmů
+  infl  průměrná roční inflace ČSÚ v % (z data/inflace.csv), pro přepočet do stálých cen
 Při jakékoli nesrovnalosti skončí chybou, takže se nikdy nezveřejní poškozená data.
 """
-import glob, json, re, sys, datetime, pathlib
-import pandas as pd
+import csv, datetime, io, json, pathlib, re, sys, urllib.error, urllib.request, zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-MAP = {"Tělovýchova a zájmová činnost": "Sport a zájmová činnost",
-       "Ostatní činnosti související se službami pro obyvatelstvo": "Ostatní činnosti související se službami pro fyzické osoby"}
-DAV_SRC = "Dávky a podpory v sociálním zabezpečení"
-DAV = "Dávky a podpory v sociálním zabezpečení (jen 2010–2012)"
-REM = "Ostatní oddíly mimo výběr"
-KNOWN_REM = {"Spoje", "Civilní připravenost na krizové stavy", "Obrana", "Politika zaměstnanosti"}  # záměrně mimo výběr
-ROWS = ["Doprava", "Státní moc, státní správa, územní samospráva a politické strany", "Kultura, církve a sdělovací prostředky", "Bydlení, komunální služby a územní rozvoj", "Vzdělávání a školské služby", "Sport a zájmová činnost", "Sociální služby a společné činnosti v sociálním zabezpečení a politice zaměstnanosti", "Ochrana životního prostředí", "Vodní hospodářství", "Bezpečnost a veřejný pořádek", "Finanční operace", "Zdravotnictví", "Ostatní činnosti", "Požární ochrana a integrovaný záchranný systém", "Průmysl, stavebnictví, obchod a služby", "Ostatní činnosti související se službami pro fyzické osoby", "Ostatní výzkum a vývoj", "Zemědělství, lesní hospodářství a rybářství", "Jiné veřejné služby a činnosti", DAV, REM]
-SHORT = ["Doprava", "Státní správa a samospráva", "Kultura a církve", "Bydlení a komunální služby", "Školství", "Sport a volný čas", "Sociální služby", "Životní prostředí", "Vodní hospodářství", "Bezpečnost a pořádek", "Finanční operace", "Zdravotnictví", "Ostatní činnosti", "Požární ochrana", "Průmysl a obchod", "Služby pro fyzické osoby", "Výzkum a vývoj", "Zemědělství a lesnictví", "Jiné veřejné služby", "Dávky (jen 2010–2012)", "Mimo výběr (ostatní oddíly)"]
+CACHE = ROOT / ".cache"
+ICO = "44992785"                      # Statutární město Brno
+FIRST_YEAR = 2010
+API = "https://monitor.statnipokladna.gov.cz/api/transakcni-data?aktivni=true"
+FILES = "https://monitor.statnipokladna.gov.cz/data/extrakty/csv/"
 
-def clean(s):
-    return s.replace("\xa0", " ").strip() if isinstance(s, str) else s
+# oddíly odvětvového třídění (první dvě číslice paragrafu) -> řádek v grafech
+ROWS = [  # (krátký název, plný název, oddíly)
+    ("Doprava", "Doprava", ["22"]),
+    ("Státní správa a samospráva", "Státní moc, státní správa, územní samospráva a politické strany", ["61"]),
+    ("Kultura a církve", "Kultura, církve a sdělovací prostředky", ["33"]),
+    ("Bydlení a komunální služby", "Bydlení, komunální služby a územní rozvoj", ["36"]),
+    ("Školství", "Vzdělávání a školské služby", ["31", "32"]),
+    ("Sport a volný čas", "Sport a zájmová činnost", ["34"]),
+    ("Sociální služby", "Sociální služby a společné činnosti v sociálním zabezpečení a politice zaměstnanosti", ["43"]),
+    ("Životní prostředí", "Ochrana životního prostředí", ["37"]),
+    ("Vodní hospodářství", "Vodní hospodářství", ["23"]),
+    ("Bezpečnost a pořádek", "Bezpečnost a veřejný pořádek", ["53"]),
+    ("Finanční operace", "Finanční operace", ["63"]),
+    ("Zdravotnictví", "Zdravotnictví", ["35"]),
+    ("Ostatní činnosti", "Ostatní činnosti", ["64"]),
+    ("Požární ochrana", "Požární ochrana a integrovaný záchranný systém", ["55"]),
+    ("Průmysl a obchod", "Průmysl, stavebnictví, obchod a služby", ["21"]),
+    ("Služby pro fyzické osoby", "Ostatní činnosti související se službami pro fyzické osoby", ["39"]),
+    ("Výzkum a vývoj", "Ostatní výzkum a vývoj", ["38"]),
+    ("Zemědělství a lesnictví", "Zemědělství, lesní hospodářství a rybářství", ["10"]),
+    ("Jiné veřejné služby", "Jiné veřejné služby a činnosti", ["62"]),
+    ("Dávky (jen 2010–2012)", "Dávky a podpory v sociálním zabezpečení (jen 2010–2012)", ["41"]),
+    ("Mimo výběr (ostatní oddíly)", "Ostatní oddíly mimo výběr", []),
+]
+ODDIL = {o: k for k, r in enumerate(ROWS) for o in r[2]}
+REM = len(ROWS) - 1
+KNOWN_REM = {"24", "42", "51", "52", "54"}   # spoje, politika zaměstnanosti, obrana, krizové řízení: záměrně mimo výběr
 
-def read_sheet(path, sheet=0):
-    """Vrátí (tabulka, přepočet na tis. Kč). Hlavičku hledá podle řádku, který začíná 'Obec'."""
-    raw = pd.read_excel(path, sheet_name=sheet, header=None)
-    col0 = raw.iloc[:, 0].map(lambda x: str(x).strip())
-    hits = col0[col0 == "Obec"]
-    if hits.empty:
-        sys.exit(f"{path}: nenalezen hlavičkový řádek 'Obec'; změnil se formát exportu?")
-    h = hits.index[0]
-    if not ("Skutečnost" in str(raw.iloc[h, 7]) and "Schválený" in str(raw.iloc[h + 1, 5]) and "Po změnách" in str(raw.iloc[h + 1, 6])):
-        sys.exit(f"{path}: sloupce nejsou Schválený / Po změnách / Skutečnost ({raw.iloc[h, 5:8].tolist()} {raw.iloc[h + 1, 5:8].tolist()})")
-    unit = " ".join(col0[:h][col0[:h].str.contains("částek")])
-    if "tisíce" in unit: k = 1.0
-    elif "milion" in unit or "miliony" in unit: k = 1000.0
-    elif "jednotky" in unit: k = 0.001
-    else: sys.exit(f"{path}: neznámý řád částek '{unit}'")
-    d = raw.iloc[h + 2:, :8].copy()
-    d.columns = ["obec", "a", "b", "c", "d", "sch", "zm", "sk"]
-    for c in ("a", "b", "c", "d"): d[c] = d[c].map(clean)
-    for c in ("sch", "zm", "sk"): d[c] = pd.to_numeric(d[c], errors="coerce").fillna(0) * k
-    return d.reset_index(drop=True)
+# Konsolidace: převody mezi vlastními rozpočtovými účty a fondy města se v příjmech i výdajích
+# vyskytují dvakrát, MONITOR je v souhrnných číslech nezapočítává. Výdaje: paragraf 6330.
+# Příjmy: od 2015 paragraf 6330, do 2014 se tytéž převody účtovaly bez paragrafu (0000), proto i podle položky.
+# Výjimkou jsou převody z hospodářské činnosti, z ostatních vlastních fondů a do sociálního fondu (4131, 4132, 5341, 5343),
+# které jsou skutečným příjmem/výdajem rozpočtu.
+KONS_PAR = "6330"
+KONS_KEEP = {"4131", "4132", "5341", "5343"}
+KONS_POL = {"4133", "4134", "4135", "4136", "4137", "4138", "4139"}
 
-def pick(kind):
-    files = {}
-    for f in glob.glob(str(ROOT / "data" / "*.xlsx")):
-        name = pathlib.Path(f).name
-        m = re.search(r"(20\d\d)-(\d\d)\.xlsx$", name)
-        if not m or name.startswith("~$"): continue
-        is_sum = "souhrnn" in name.lower()
-        if (kind == "sum") != is_sum: continue
-        y, mo = int(m.group(1)), int(m.group(2))
-        if y not in files or mo > files[y][0]: files[y] = (mo, f)
-    return files
 
-exp_files, inc_files = pick("exp"), pick("sum")
-if not exp_files:
-    sys.exit("Ve složce data/ nejsou žádné odvětvové exporty *-RRRR-MM.xlsx")
+def konsolidace(par, pol):
+    return (par == KONS_PAR and pol not in KONS_KEEP) or pol in KONS_POL
 
-out = {"ob": [{"s": s, "n": n} for s, n in zip(SHORT, ROWS)], "yrs": [], "mes": {}, "z": {}, "sch": {}, "sk": {}, "prij": {}, "pmes": {}}
-for y in sorted(exp_files):
-    mo, f = exp_files[y]
-    d = read_sheet(f)
-    total = d.iloc[0]
-    if not (1e3 < total.sch < 1e9):
-        sys.exit(f"{f}: celkový řádek vypadá divně (sch={total.sch}); změnil se formát exportu?")
-    od = d[(d.b != "-") & (d.c == "-")]
-    if od.empty: sys.exit(f"{f}: nenalezeny řádky oddílů; změnil se formát exportu?")
-    sums = {k: {r: 0.0 for r in ROWS} for k in ("sch", "sk")}
-    for r in od.itertuples():
-        name = MAP.get(r.b, r.b)
-        if name == DAV_SRC: name = DAV
-        if name not in ROWS:
-            if name not in KNOWN_REM: print(f"UPOZORNĚNÍ {y}: neznámý oddíl '{r.b}' zařazen do '{REM}'")
-            name = REM
-        sums["sch"][name] += r.sch; sums["sk"][name] += r.sk
-    for k in ("sch", "sk"):
-        if abs(sum(sums[k].values()) - total[k]) > 0.5:
-            sys.exit(f"{y} ({k}): součet oddílů {sum(sums[k].values()):.1f} != celkem {total[k]:.1f} tis. Kč")
-    tot = sum(sums["sk"].values())
-    if tot <= 0: sys.exit(f"{y}: nulová skutečnost")
-    out["yrs"].append(y); out["mes"][str(y)] = mo
-    out["z"][str(y)] = [round(sums["sk"][r] / tot * 1000, 1) for r in ROWS]
-    out["sch"][str(y)] = [round(sums["sch"][r], 1) for r in ROWS]
-    out["sk"][str(y)] = [round(sums["sk"][r], 1) for r in ROWS]
-    print(f"{y}-{mo:02d}: výdaje skutečnost {tot:,.0f} tis. Kč")
 
-for y in sorted(inc_files):
-    mo, f = inc_files[y]
-    if y not in out["yrs"]:
-        print(f"UPOZORNĚNÍ: příjmy {y} bez odvětvového exportu výdajů, přeskočeno"); continue
-    d = read_sheet(f, sheet="Příjmy")
-    t = d.iloc[0]
-    if not (t.a == "-" and t.b == "-" and t.c == "-" and t.sk > 0):
-        sys.exit(f"{f}: první řádek listu Příjmy není celkový součet")
-    out["prij"][str(y)] = round(float(t.sk), 1); out["pmes"][str(y)] = mo
-    if mo == out["mes"][str(y)]:   # kontrola proti výdajům ze stejného období, pokud je v souboru list Výdaje
+def log(*a):
+    print(*a, flush=True)
+
+
+def catalog():
+    """{rok: [(měsíc, cesta k zipu, datum úpravy), ...]} – extrakty FIN 2-12 M (obce a kraje), nejnovější první."""
+    with urllib.request.urlopen(API, timeout=60) as r:
+        items = json.load(r)
+    cat = {}
+    for st in items:
+        # FIN 2-12 M plnění rozpočtu ÚSC; od roku 2026 samostatná řada FinM2026 (jiná struktura souboru)
+        if not str(st.get("extractDir") or "").startswith("FinM") or "MC" in st["extractDir"]:
+            continue
+        for e in st.get("dataExtracts") or []:
+            if e.get("format") != "CSV" or not e.get("active", True) or not e.get("year") or not e.get("month"):
+                continue
+            y = int(e["year"])
+            if y >= FIRST_YEAR:
+                cat.setdefault(y, []).append((int(e["month"]), e["filenamePeriod"], str(e.get("modified") or "")))
+    if not cat:
+        sys.exit("Katalog MONITORu nevrátil žádné extrakty FIN 2-12 M; změnilo se API?")
+    for v in cat.values():
+        v.sort(reverse=True)
+    return cat
+
+
+def fetch(path, modified=""):
+    """Stáhne extrakt do .cache/; datum úpravy v názvu zajistí, že se opravený extrakt stáhne znovu.
+    Vrátí None, když soubor na serveru není (katalog občas uvádí neexistující soubor)."""
+    CACHE.mkdir(exist_ok=True)
+    f = CACHE / ((modified + "_" if modified else "") + path.replace("/", "_"))
+    if not f.exists() or f.stat().st_size < 1000:
+        log(f"  stahuji {path}")
+        tmp = f.with_suffix(".part")
         try:
-            e = read_sheet(f, sheet="Výdaje").iloc[0]
-            if abs(e.sk - sum(out["sk"][str(y)])) > 1.0:
-                sys.exit(f"{y}: výdaje ze souhrnného exportu ({e.sk:.1f}) se liší od odvětvového ({sum(out['sk'][str(y)]):.1f})")
-        except ValueError:
-            pass
-    print(f"{y}-{mo:02d}: příjmy skutečnost {t.sk:,.0f} tis. Kč")
+            with urllib.request.urlopen(FILES + path, timeout=600) as r, open(tmp, "wb") as o:
+                while chunk := r.read(1 << 20):
+                    o.write(chunk)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                log(f"  UPOZORNĚNÍ: {path} v katalogu je, ale na serveru chybí; zkouším starší měsíc")
+                return None
+            raise
+        tmp.replace(f)
+    return f
 
-out["generovano"] = datetime.date.today().isoformat()
-(ROOT / "data.json").write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-print("data.json OK:", len(out["yrs"]), "let,", len(out["prij"]), "let s příjmy")
+
+def newest(versions):
+    """První (nejnovější) extrakt roku, který jde stáhnout: (měsíc, cesta, soubor)."""
+    for mo, path, modified in versions:
+        f = fetch(path, modified)
+        if f:
+            return mo, path, f
+    sys.exit(f"Žádný z extraktů {[v[1] for v in versions]} nejde stáhnout")
+
+
+def num(s):
+    s = s.strip()
+    if not s:
+        return 0.0
+    neg = s.endswith("-")
+    v = float(s.rstrip("-").replace(",", "."))
+    return -v if neg else v
+
+
+def brno_rows(zpath):
+    """Řádky Brna z tabulky rozpočtových příjmů a výdajů: (paragraf, položka, schváleno, skutečnost) v Kč."""
+    with zipfile.ZipFile(zpath) as z:
+        # od 2023 jsou v balíku i soubory městských částí Prahy (_MC), ty nechceme
+        names = [n for n in z.namelist() if re.match(r"FINM(201|01_UJ)[_.]", n.upper()) and "_MC" not in n.upper()]
+        if len(names) != 1:
+            sys.exit(f"{zpath.name}: nenalezen soubor FINM201/FINM01_UJ ({z.namelist()})")
+        with z.open(names[0]) as raw:
+            rd = csv.reader(io.TextIOWrapper(raw, encoding="utf-8-sig", errors="replace"), delimiter=";", quotechar="\x00")
+            head = [h.rsplit(":", 1)[-1].strip() for h in next(rd)]
+            try:
+                ci = {k: head.index(c) for k, c in
+                      (("ico", "ZC_ICO"), ("par", "0FUNC_AREA"), ("pol", "ZCMMT_ITM"), ("sch", "ZU_ROZSCH"), ("sk", "ZU_ROZKZ"))}
+            except ValueError as e:
+                sys.exit(f"{zpath.name}: chybí sloupec {e}; hlavička {head}")
+            out = []
+            for r in rd:
+                if len(r) > ci["sk"] and r[ci["ico"]].lstrip("0") == ICO:   # starší roky mají IČO na 10 míst
+                    out.append((r[ci["par"]], r[ci["pol"]], num(r[ci["sch"]]), num(r[ci["sk"]])))
+    if not out:
+        sys.exit(f"{zpath.name}: žádné řádky pro IČO {ICO}")
+    return out
+
+
+UKAZATELE = "https://monitor.statnipokladna.gov.cz/api/ukazatele?ic=" + ICO + "&obdobi={:02d}{:02d}"
+ROZVAHA = {"majetek": "aktiva", "zavazky": "cizi_zdroje", "dluh": "dluh_celkem", "uspory": "stav_bu_celkem"}
+
+
+def rozvaha(y, m):
+    """Majetek, závazky, dluh a peníze na účtech z rozvahy (čtvrtletně) přes API ukazatelů MONITORu.
+    Vrátí nejnovější čtvrtletí do zadaného měsíce a stav ke konci předchozího roku; při chybě None
+    (doplňkový údaj, kvůli němu se sestavení nezastaví)."""
+    def get(yy, mm):
+        try:
+            with urllib.request.urlopen(UKAZATELE.format(yy % 100, mm), timeout=60) as r:
+                d = json.load(r)
+        except Exception as e:
+            log(f"UPOZORNĚNÍ: ukazatele {yy}-{mm:02d} nejdou načíst ({e})")
+            return None
+        v = {k: (d.get(src) or {}).get("value") for k, src in ROZVAHA.items()}
+        return {k: round(x / 1000, 1) for k, x in v.items()} if all(v.values()) else None
+    for mm in range(m, 0, -1):
+        cur = get(y, mm)
+        if cur:
+            prev = get(y - 1, 12) if mm < 12 else None
+            out = {"obdobi": f"{y}-{mm:02d}", **cur}
+            if prev:
+                out["predchozi"] = {"obdobi": f"{y - 1}-12", **prev}
+            log(f"rozvaha {y}-{mm:02d}: majetek {cur['majetek'] / 1e6:.1f} mld. Kč, dluh {cur['dluh'] / 1e6:.2f} mld. Kč")
+            return out
+    return None
+
+
+def inflace():
+    f = ROOT / "data" / "inflace.csv"
+    if not f.exists():
+        return {}
+    return {r["rok"]: float(r["inflace_pct"]) for r in csv.DictReader(f.open(encoding="utf-8")) if r["inflace_pct"].strip()}
+
+
+def main():
+    cat = catalog()
+    out = {"ob": [{"s": s, "n": n} for s, n, _ in ROWS], "yrs": [], "mes": {}, "z": {}, "sch": {}, "sk": {},
+           "prij": {}, "psch": {}, "pmes": {}}
+    zdroj = {}
+    for y in sorted(cat):
+        mo, path, f = newest(cat[y])
+        zdroj[str(y)] = path
+        rows = brno_rows(f)
+        sch, sk = [0.0] * len(ROWS), [0.0] * len(ROWS)
+        inc = inc_sch = 0.0
+        unknown = set()
+        for par, pol, a, b in rows:
+            if konsolidace(par, pol):
+                continue
+            if pol[:1] in "1234":
+                inc += b; inc_sch += a
+            elif pol[:1] in "56":
+                k = ODDIL.get(par[:2])
+                if k is None:
+                    k = REM
+                    if par[:2] not in KNOWN_REM:
+                        unknown.add(par[:2])
+                sch[k] += a; sk[k] += b
+        if unknown:
+            log(f"UPOZORNĚNÍ {y}: neznámé oddíly {sorted(unknown)} zařazeny do '{ROWS[REM][1]}'")
+        tot = sum(sk)
+        if not (1e9 < tot < 1e12) or not (1e9 < inc < 1e12):
+            sys.exit(f"{y}: výdaje {tot:,.0f} Kč / příjmy {inc:,.0f} Kč mimo rozumný rozsah; změnil se formát dat?")
+        ys = str(y)
+        out["yrs"].append(y); out["mes"][ys] = mo; out["pmes"][ys] = mo
+        out["sch"][ys] = [round(v / 1000, 1) for v in sch]
+        out["sk"][ys] = [round(v / 1000, 1) for v in sk]
+        out["z"][ys] = [round(v / tot * 1000, 1) for v in sk]
+        out["prij"][ys] = round(inc / 1000, 1); out["psch"][ys] = round(inc_sch / 1000, 1)
+        log(f"{y}-{mo:02d}: výdaje {tot / 1e9:6.2f} mld. Kč, příjmy {inc / 1e9:6.2f} mld. Kč")
+    yrs = out["yrs"]
+    if yrs != list(range(yrs[0], yrs[-1] + 1)):
+        sys.exit(f"V řadě chybí roky: {yrs}")
+    out["infl"] = inflace()
+    rz = rozvaha(yrs[-1], out["mes"][str(yrs[-1])])
+    if rz:
+        out["rozvaha"] = rz
+    out["zdroj"] = zdroj
+    out["generovano"] = datetime.date.today().isoformat()
+    (ROOT / "data.json").write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    log("data.json OK:", len(yrs), "let", f"({yrs[0]}–{yrs[-1]}, poslední měsíc {out['mes'][str(yrs[-1])]})")
+
+
+if __name__ == "__main__":
+    main()
