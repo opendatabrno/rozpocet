@@ -1,8 +1,9 @@
 # Hospodaření Brna v číslech
 
-Interaktivní přehled příjmů, výdajů a rozpočtu Statutárního města Brna od roku 2010. Grafy se vkládají
-do článku na [data.brno.cz](https://data.brno.cz/pages/rozpocet-mesta) jako iframe, celý přehled je na
-https://opendatabrno.github.io/rozpocet/.
+Interaktivní přehled příjmů, výdajů a rozpočtu Statutárního města Brna od roku 2010. Do článku na
+[data.brno.cz](https://data.brno.cz/pages/rozpocet-mesta) se vkládá jako jeden iframe s dashboardem nahoře
+(`brno-dashboard.html`). Pod ním můžou být v textu jednotlivé grafy jako ilustrace (`brno-grafy.html?graf=…`).
+Celý přehled je na https://opendatabrno.github.io/rozpocet/.
 
 ## Data se aktualizují sama
 
@@ -31,19 +32,27 @@ když ČSÚ není dostupný.
 
 | Adresa | Co obsahuje | Výška iframe |
 |---|---|---|
-| `index.html` | celý přehled (dashboard) se všemi grafy, metodikou a kódy pro vložení | – |
+| `index.html` | celý přehled: dashboard, metodika a kódy pro vložení | – |
+| `brno-dashboard.html` | **dashboard k vložení nad článek**: klíčová čísla a všechny grafy v záložkách, přepínač „na 1000 Kč“, stahování dat a obrázků | 980 |
 | `brno-grafy.html?graf=prehled` | **Hospodaření Brna v kostce**: příjmy, výdaje a saldo letos a za poslední celý rok | 750 |
 | `brno-grafy.html?graf=prijmy` | **Příjmy a výdaje města** po letech | 720 |
 | `brno-grafy.html?graf=cashflow` | **Přebytek, nebo schodek?** roční saldo | 740 |
 | `brno-grafy.html?graf=plan` | **Kolik se naplánovalo a kolik utratilo** (`&oblast=0`) | 820 |
-| `brno-grafy.html?graf=bankovka` | **Kam jde každá tisícikoruna** (`&rok=2016`, `&auto=1`) | 1020 |
-| `brno-grafy.html?graf=zmena` | **Kdo získal a kdo ztratil z každé tisícikoruny** (`&od=2010&do=2025`) | 1060 |
+| `brno-grafy.html?graf=bankovka` | **Kam jde každá tisícikoruna** (`&rok=2016`, `&auto=1`, `&mira=kc` v miliardách korun) | 1020 |
+| `brno-grafy.html?graf=zmena` | **Kdo získal a kdo ztratil z každé tisícikoruny** (`&od=2010&do=2025`, `&mira=kc` změna v miliardách) | 1060 |
 | `brno-grafy.html?graf=vyvoj` | **Jak se mění podíl oblastí na výdajích** (`&oblasti=0,2,5`) | 870 |
 | `brno-grafy.html?graf=vydaje` | **Kolik město utrácí za jednotlivé oblasti** (`&oblasti=0,2,5`) | 870 |
 | `brno-grafy.html?graf=inflace` | **Víc korun, nebo víc peněz?** výdaje v běžných a stálých cenách | 750 |
 | `brno-grafy.html?graf=rust` | **Kde výdaje rostly i po inflaci** (`&od=2015&do=2025`) | 960 |
 
-Pro všechny: `&nadpis=0` skryje nadpis, `&ovladani=0` ovládání, `&popis=0` rámeček „Jak číst“,
+Dashboard otevře zvolený graf podle `#graf` nebo `?graf=` (např. `brno-dashboard.html#plan`), `?mira=tisic` zapne přepočet na 1000 Kč.
+Výchozí jsou skutečné částky v miliardách korun.
+
+Pod každým grafem je **stažení** obrázku (PNG, SVG, s nadpisem a zdrojem) a dat zobrazených v grafu (CSV).
+Pod dashboardem jsou ke stažení kompletní data (výdaje podle oblastí a příjmy, výdaje a inflace po letech).
+CSV mají středník a desetinnou čárku, v českém Excelu se otevřou rovnou.
+
+Pro všechny: `&nadpis=0` skryje nadpis, `&ovladani=0` ovládání, `&popis=0` rámeček „Jak číst“, `&stahnout=0` odkazy ke stažení,
 `&tema=tmave` tmavý vzhled (`&tema=auto` podle zařízení). Výchozí je světlý vzhled, aby graf ladil s článkem.
 Stránka posílá rodičovskému oknu zprávu `{typ: 'rozpocet-vyska', vyska}`, web s podporou si podle ní může iframe zvětšit.
 

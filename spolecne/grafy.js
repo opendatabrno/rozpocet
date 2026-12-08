@@ -49,9 +49,11 @@ const GRAFY = {
   plan: { stitek: 'Plán a skutečnost', nadpis: 'Kolik se naplánovalo a kolik utratilo', vyska: 820,
     sub: D => 'Schválený rozpočet výdajů proti skutečně utraceným penězům, celkem nebo za jednu oblast.' },
   bankovka: { stitek: 'Na co jdou peníze', nadpis: 'Kam jde každá tisícikoruna', vyska: 1020,
-    sub: D => 'Jak se skutečné výdaje města dělí mezi oblasti, přepočteno na 1000 Kč.' },
+    sub: D => 'Jak se skutečné výdaje města dělí mezi oblasti, přepočteno na 1000 Kč.',
+    kc: { nadpis: 'Kam jdou peníze města', sub: D => 'Jak se skutečné výdaje města dělí mezi oblasti, v miliardách korun.' } },
   zmena: { stitek: 'Na co jdou peníze', nadpis: 'Kdo získal a kdo ztratil z každé tisícikoruny', vyska: 1060,
-    sub: D => 'Změna podílu oblastí na výdajích mezi dvěma vybranými roky.' },
+    sub: D => 'Změna podílu oblastí na výdajích mezi dvěma vybranými roky.',
+    kc: { nadpis: 'Kde se utrácí víc a kde méně', sub: D => 'Změna skutečných výdajů oblastí mezi dvěma vybranými roky, v miliardách korun (běžné ceny).' } },
   vyvoj: { stitek: 'Na co jdou peníze', nadpis: 'Jak se mění podíl oblastí na výdajích', vyska: 870,
     sub: D => `Kolik korun z každé tisícikoruny šlo na vybrané oblasti v letech ${D.FY}–${D.LY}.` },
   vydaje: { stitek: 'Na co jdou peníze', nadpis: 'Kolik město utrácí za jednotlivé oblasti', vyska: 870,
@@ -63,25 +65,93 @@ const GRAFY = {
 };
 
 /* ---------- kostra karty ---------- */
-function karta(el, id, Q, D) {
-  const g = GRAFY[id] ? id : 'bankovka', G = GRAFY[g];
-  el.classList.add('karta'); el.dataset.graf = g;
-  el.innerHTML = `<div class="kh"><p class="stitek">${G.stitek}</p><h2>${G.nadpis}</h2><p class="sub">${G.sub(D)}</p></div>
-<div class="ctl"></div><div class="plot"></div><div class="info" aria-live="polite">&nbsp;</div><p class="hint"></p><footer></footer>`;
+/* o.kompakt: verze pro dashboard (nižší grafy, „Jak číst“ a zdroj sbalené pod grafem) */
+function karta(el, id, Q, D, o = {}) {
+  const g = GRAFY[id] ? id : 'bankovka', real = Q.get('mira') === 'kc' && !!GRAFY[g].kc, G = real ? { ...GRAFY[g], ...GRAFY[g].kc } : GRAFY[g], komp = !!o.kompakt;
+  el.classList.add('karta'); el.classList.toggle('kompakt', komp); el.dataset.graf = g;
+  const stahni = Q.get('stahnout') === '0' ? '' : `<div class="stahni"><span>Stáhnout:</span><button type="button" data-f="png">obrázek PNG</button><button type="button" data-f="svg">SVG</button><button type="button" data-f="csv">data CSV</button></div>`;
+  el.innerHTML = `<div class="kh">${komp ? '' : `<p class="stitek">${G.stitek}</p>`}<h2>${G.nadpis}</h2><p class="sub">${G.sub(D)}</p></div>
+<div class="ctl"></div><div class="plot"></div><div class="info" aria-live="polite">&nbsp;</div>` +
+    (komp ? `<div class="pata"><details class="jak"><summary>Jak číst graf a odkud jsou data</summary><div class="jak-obsah"><p class="hint"></p><footer></footer></div></details>${stahni}</div>`
+      : `<p class="hint"></p><footer></footer>${stahni}`);
   const q = s => el.querySelector(s);
-  const k = { el, Q, D, kh: q('.kh'), ctl: q('.ctl'), plot: q('.plot'), info: q('.info'), hint: q('.hint'), foot: q('footer'), C: barva() };
+  const k = { el, Q, D, kompakt: komp, real, G, kh: q('.kh'), ctl: q('.ctl'), plot: q('.plot'), info: q('.info'), hint: q('.hint'), foot: q('footer'), C: barva(), csv: null, stav: () => '' };
   if (Q.get('nadpis') === '0') k.kh.style.display = 'none';
   if (Q.get('ovladani') === '0') k.ctl.style.display = 'none';
   if (Q.get('popis') === '0') k.hint.style.display = 'none';
   R[g](k);
+  el.querySelectorAll('.stahni button').forEach(b => {
+    if (b.dataset.f !== 'csv' && !k.plot.querySelector('svg')) b.hidden = true;
+    if (b.dataset.f === 'csv' && !k.csv) b.hidden = true;
+    b.onclick = () => stahnout(k, b.dataset.f);
+  });
   return k;
+}
+
+/* ---------- stahování: data jako CSV (středník, desetinná čárka, pro český Excel), graf jako SVG nebo PNG ---------- */
+const cislo = (v, d) => v == null || isNaN(v) ? '' : v.toFixed(d).replace('.', ',');
+const csvText = rows => '﻿' + rows.map(r => r.map(c => typeof c === 'string' && /[;"\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c).join(';')).join('\r\n') + '\r\n';
+const slug = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+function ulozit(obsah, jmeno, typ) {
+  const url = typeof obsah === 'string' && obsah.startsWith('data:') ? obsah : URL.createObjectURL(obsah instanceof Blob ? obsah : new Blob([obsah], { type: typ }));
+  const a = document.createElement('a'); a.href = url; a.download = jmeno; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+/* písmo vložené do obrázku, aby PNG i SVG vypadaly stejně jako na webu (když se nepodaří stáhnout, použije se Arial) */
+let pismoP = null;
+const pismo = () => pismoP || (pismoP = fetch('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@400;600;700&display=swap')
+  .then(r => r.text()).then(async css => {
+    const bloky = css.split('/*').filter(b => /^\s*latin(-ext)?\s*\*\//.test(b)).map(b => '/*' + b);
+    const out = await Promise.all(bloky.map(async b => {
+      const u = (b.match(/url\(([^)]+)\)/) || [])[1]; if (!u) return '';
+      const buf = await fetch(u).then(r => r.arrayBuffer()); let s = ''; const by = new Uint8Array(buf);
+      for (let i = 0; i < by.length; i += 0x8000) s += String.fromCharCode.apply(null, by.subarray(i, i + 0x8000));
+      return b.replace(u, 'data:font/woff2;base64,' + btoa(s));
+    }));
+    return out.join('\n');
+  }).catch(() => ''));
+function zalom(t, n) { const w = t.split(' '), r = []; let l = ''; w.forEach(x => { if ((l + ' ' + x).trim().length > n) { r.push(l); l = x; } else l = (l + ' ' + x).trim(); }); if (l) r.push(l); return r; }
+async function svgObrazek(k) {
+  const src = k.plot.querySelector('svg'), vb = src.viewBox.baseVal, W = vb.width, H = vb.height, C = k.C, G = k.G, P = 28;
+  const c = src.cloneNode(true); c.querySelectorAll('.vod').forEach(e => e.remove());
+  let y = P + 26, s = `<text x="${P}" y="${y}" font-size="26" font-weight="700" fill="${C('fg')}">${esc(G.nadpis.toUpperCase())}</text>`;
+  zalom(G.sub(k.D) + (k.stav() ? ' ' + k.stav() + '.' : ''), 125).forEach(l => { y += 21; s += `<text x="${P}" y="${y}" font-size="15" fill="${C('mut')}">${esc(l)}</text>`; });
+  if (k.leg) { y += 26; let x = P; k.leg.forEach(([cl, t, cara]) => { s += `<rect x="${x}" y="${y - (cara ? 7 : 11)}" width="${cara ? 18 : 12}" height="${cara ? 4 : 12}" rx="1" fill="${cl}"/><text x="${x + (cara ? 24 : 18)}" y="${y}" font-size="14" fill="${C('mut')}">${esc(t)}</text>`; x += 40 + t.length * 7.5; }); }
+  y += 14;
+  s += `<g transform="translate(${P} ${y})">${c.innerHTML}</g>`;
+  const Hc = y + H + 46;
+  s += `<text x="${P}" y="${Hc - 18}" font-size="12.5" fill="${C('mut')}">Zdroj: MONITOR Státní pokladny (MF ČR), Statutární město Brno, data do: ${esc(k.D.konec)} · data.brno.cz/pages/rozpocet-mesta</text>`;
+  const f = await pismo();
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W + 2 * P}" height="${Hc}" viewBox="0 0 ${W + 2 * P} ${Hc}" font-family="'IBM Plex Sans Condensed','Arial Narrow',Arial,sans-serif">` +
+    (f ? `<defs><style>${f}</style></defs>` : '') + `<rect width="100%" height="100%" fill="${C('bg')}"/>${s}</svg>`;
+}
+async function stahnout(k, f) {
+  const g = k.el.dataset.graf, jm = 'brno-rozpocet-' + g + (k.stav() ? '-' + slug(k.stav()) : '');
+  if (f === 'csv') return ulozit(csvText(k.csv()), jm + '.csv', 'text/csv;charset=utf-8');
+  const svg = await svgObrazek(k);
+  if (f === 'svg') return ulozit(svg, jm + '.svg', 'image/svg+xml');
+  const img = new Image(), url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+  img.onload = () => {
+    const sc = 2, cv = document.createElement('canvas'); cv.width = img.width * sc; cv.height = img.height * sc;
+    const x = cv.getContext('2d'); x.scale(sc, sc); x.drawImage(img, 0, 0); URL.revokeObjectURL(url);
+    cv.toBlob(b => ulozit(b, jm + '.png', 'image/png'), 'image/png');
+  };
+  img.src = url;
+}
+/* všechna data v jedné tabulce: rok × oblast */
+function vseCsv(D) {
+  const DATA = D.DATA, r = [['Rok', 'Měsíců v roce', 'Oblast', 'Schválený rozpočet výdajů (tis. Kč)', 'Skutečné výdaje (tis. Kč)', 'Kč z každých 1000 Kč výdajů']];
+  D.Y.forEach(y => D.O.forEach((o, i) => r.push([y, DATA.mes[y], o.n, cislo(DATA.sch[y][i], 0), cislo(DATA.sk[y][i], 0), cislo(DATA.z[y][i], 1)])));
+  const p = [['Rok', 'Měsíců v roce', 'Příjmy (tis. Kč)', 'Schválené příjmy (tis. Kč)', 'Výdaje (tis. Kč)', 'Schválené výdaje (tis. Kč)', 'Saldo (tis. Kč)', 'Inflace (%)']];
+  D.Y.forEach(y => { const i = DATA.prij?.[y], e = sum(DATA.sk[y]); p.push([y, DATA.mes[y], cislo(i, 0), cislo(DATA.psch?.[y], 0), cislo(e, 0), cislo(sum(DATA.sch[y]), 0), cislo(i != null ? i - e : null, 0), cislo(DATA.infl?.[y], 1)]); });
+  return { oblasti: csvText(r), celkem: csvText(p) };
 }
 
 /* ---------- pomocné prvky ---------- */
 function svgEl(k, W, H) {
   let s = k.plot.querySelector('svg');
   if (!s) { s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('role', 'img'); k.plot.appendChild(s); }
-  s.setAttribute('viewBox', `0 0 ${W} ${H}`); s.setAttribute('aria-label', GRAFY[k.el.dataset.graf].nadpis);
+  s.setAttribute('viewBox', `0 0 ${W} ${H}`); s.setAttribute('aria-label', k.G.nadpis);
   return s;
 }
 function hover(k, svg) {
@@ -111,6 +181,7 @@ function rozsah(k, ys, f, t, fn) {
 }
 function legenda(k, items) {
   const d = document.createElement('div'); d.className = 'legenda';
+  k.leg = items;
   d.innerHTML = items.map(([c, t, cara]) => `<span><i class="${cara ? 'cara' : ''}" style="background:${c}"></i>${t}</span>`).join('');
   k.plot.before(d);
 }
@@ -156,14 +227,14 @@ ${pts.map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="${se.r || 4.5}" fill="${se.
 }
 /* vodorovné pruhy od nuly doleva/doprava: rows = [{lab, v, txt, tip, gray}] */
 function pruhy(k, rows, o) {
-  const C = k.C, W = 1000, LW = 250, RW = 90, bw = W - LW - RW, z0 = LW + bw / 2, RH = 30, H = rows.length * RH + 36;
+  const C = k.C, W = 1000, LW = 250, RW = 90, bw = W - LW - RW, z0 = LW + bw / 2, RH = k.kompakt ? 21 : 30, H = rows.length * RH + 36, BH = RH - 10, FS = k.kompakt ? 13.5 : 15;
   const mx = Math.max(o.min, ...rows.map(r => Math.abs(r.v)));
   let s = `<text x="${z0 - 8}" y="14" text-anchor="end" font-size="13" fill="${C('mut')}">${o.levy}</text><text x="${z0 + 8}" y="14" font-size="13" fill="${C('mut')}">${o.pravy}</text>`;
   rows.forEach((r, i) => {
     const y = 30 + i * RH, len = Math.abs(r.v) / mx * (bw / 2 - 6), x = r.v >= 0 ? z0 : z0 - len, col = r.gray ? C('nom') : (r.v >= 0 ? C('plus') : C('minus'));
     s += `<g class="bar" data-t="${esc(r.tip)}"><title>${esc(r.lab)}</title><rect x="0" y="${y - 3}" width="${W}" height="${RH - 2}" fill="${C('bg')}" fill-opacity="0"/>
-<text x="0" y="${y + 14}" font-size="15" fill="${C('fg')}">${esc(r.lab)}</text><rect x="${x}" y="${y}" width="${Math.max(len, 1)}" height="20" rx="2" fill="${col}"/>
-<text x="${r.v >= 0 ? z0 + len + 6 : z0 - len - 6}" y="${y + 15}" text-anchor="${r.v >= 0 ? 'start' : 'end'}" font-size="14" font-weight="600" fill="${C('fg')}">${r.txt}</text></g>`;
+<text x="0" y="${y + BH / 2 + 5}" font-size="${FS}" fill="${C('fg')}">${esc(r.lab)}</text><rect x="${x}" y="${y}" width="${Math.max(len, 1)}" height="${BH}" rx="2" fill="${col}"/>
+<text x="${r.v >= 0 ? z0 + len + 6 : z0 - len - 6}" y="${y + BH / 2 + 5}" text-anchor="${r.v >= 0 ? 'start' : 'end'}" font-size="${FS - 1}" font-weight="600" fill="${C('fg')}">${r.txt}</text></g>`;
   });
   s += `<line x1="${z0}" x2="${z0}" y1="22" y2="${H - 8}" stroke="${C('axis')}"/>`;
   const svg = svgEl(k, W, H); svg.innerHTML = s; hover(k, svg);
@@ -195,6 +266,12 @@ R.prehled = function (k) {
       dl(C('minus'), 'Dluh', mld(rz.dluh / 1e6), zm('dluh')) + '</div>';
   }
   k.plot.innerHTML = h;
+  k.csv = () => {
+    const r = [['Ukazatel', 'Období', 'Hodnota (mld. Kč)', 'Schválený rozpočet (mld. Kč)']];
+    [D.PY, D.LY].filter(Boolean).forEach(y => { const i = D.inc(y), e = D.ex(y); r.push(['Příjmy', D.obd(y), cislo(i, 3), cislo(D.incS(y), 3)], ['Výdaje', D.obd(y), cislo(e, 3), cislo(D.exS(y), 3)], ['Saldo', D.obd(y), cislo(i - e, 3), '']); });
+    if (rz) [['Majetek', 'majetek'], ['Peníze na účtech', 'uspory'], ['Závazky', 'zavazky'], ['Dluh', 'dluh']].forEach(([t, key]) => r.push([t, 'stav ke konci ' + rz.obdobi, cislo(rz[key] / 1e6, 3), '']));
+    return r;
+  };
   k.hint.textContent = D.PY ? `Průběžná čísla za rok ${D.PY} zahrnují jen první měsíce roku. Saldo se během roku výrazně mění, protože část příjmů přichází nerovnoměrně a velké investice se platí hlavně na konci roku.` : '';
   k.foot.innerHTML = D.zdroj + ' Příjmy a výdaje jsou po konsolidaci, bez převodů mezi vlastními účty a fondy města. Majetek, závazky, dluh a peníze na účtech pocházejí z rozvahy, která se zveřejňuje čtvrtletně.';
 };
@@ -206,33 +283,40 @@ R.bankovka = function (k) {
   const prev = tl('‹', 'Předchozí rok');
   const s = sel(k, YRS.map(y => [y, D.isP(+y) ? `${y} (leden až ${MN[DATA.mes[y] - 1]})` : y]), cur, v => { stop(); cur = v; draw(); }, 'Rok');
   const next = tl('›', 'Další rok'), play = tl('▶', 'Přehrát roky'); play.setAttribute('aria-pressed', 'false');
-  const ul = document.createElement('ul'); ul.className = 'seznam'; k.hint.after(ul);
-  function bg() {
-    let s = `<rect width="1000" height="440" fill="#e9efe7"/>`;
+  const ul = document.createElement('ul'); ul.className = 'seznam'; k.info.after(ul);
+  const real = k.real, mz = (y, i) => DATA.sk[y][i] / 1e6;
+  const hod = (V, i) => real ? cz(mz(cur, i)) + ' mld.' : k0(V[i]);
+  const popis = (V, i) => real ? `${D.O[i].n}: ${mld(mz(cur, i), 2)} (${cz(V[i])} Kč z každých 1000 Kč)` : `${D.O[i].n}: ${cz(V[i])} Kč z každých 1000 Kč`;
+  k.stav = () => 'rok ' + cur;
+  k.csv = () => real ? [['Rok', ...D.O.map(o => o.n + ' (mld. Kč)')], ...D.Y.map(y => [D.obd(y), ...DATA.sk[y].map(v => cislo(v / 1e6, 3))])]
+    : [['Rok', ...D.O.map(o => o.n + ' (Kč z 1000 Kč)')], ...D.Y.map(y => [D.obd(y), ...DATA.z[y].map(v => cislo(v, 1))])];
+  function bg(H) {
+    if (real) return `<rect width="1000" height="${H}" fill="${C('soft')}"/>`;
+    let s = `<rect width="1000" height="${H}" fill="#e9efe7"/>`;
     for (let i = 0; i < 22; i++) { let p = ''; for (let x = 0; x <= 1000; x += 8) p += (x ? 'L' : 'M') + x + ' ' + (20 + i * 19 + 9 * Math.sin(x * .03 + i * .5)).toFixed(1); s += `<path d="${p}" fill="none" stroke="#5f8a74" stroke-opacity=".28" stroke-width=".9"/>`; }
     for (let r = 24; r <= 210; r += 9) { let p = ''; for (let a = 0; a <= 6.3; a += .04) p += (a ? 'L' : 'M') + (640 + (r + 7 * Math.sin(9 * a + r * .2)) * Math.cos(a)).toFixed(1) + ' ' + (220 + (r + 7 * Math.sin(9 * a + r * .2)) * Math.sin(a)).toFixed(1); s += `<path d="${p}" fill="none" stroke="#3f6f5a" stroke-opacity=".3" stroke-width=".9"/>`; }
-    return s + '<text x="26" y="230" font-family="Georgia,serif" font-weight="900" font-size="190" fill="none" stroke="#3f6f5a" stroke-opacity=".45" stroke-width="2">1000</text><text x="974" y="426" text-anchor="end" font-family="Arial,sans-serif" font-size="15" font-weight="700" fill="#2c5a47" fill-opacity=".7">VZOR · NENÍ PLATIDLEM</text>';
+    return `<svg width="1000" height="${H}">` + s + '<text x="26" y="230" font-family="Georgia,serif" font-weight="900" font-size="190" fill="none" stroke="#3f6f5a" stroke-opacity=".45" stroke-width="2">1000</text><text x="974" y="426" text-anchor="end" font-family="Arial,sans-serif" font-size="15" font-weight="700" fill="#2c5a47" fill-opacity=".7">VZOR · NENÍ PLATIDLEM</text></svg>'.replace('y="426"', `y="${H - 14}"`);
   }
   function draw() {
     s.value = cur;
-    const V = DATA.z[cur], W = 1000, H = 440; let x = 0, h = bg();
+    const V = DATA.z[cur], W = 1000, H = k.kompakt ? 400 : 440; let x = 0, h = bg(H);
     D.O.forEach((o, i) => {
       const v = V[i]; if (!(v > 0)) return;
       const w = v / 1000 * W, c = CL[i], tc = lt(c) ? '#1c1c1c' : '#fff';
-      h += `<g class="bar" data-i="${i}" data-t="${esc(o.n)}: ${cz(v)} Kč z každých 1000 Kč"><title>${esc(o.n)}</title><rect x="${x}" y="0" width="${w}" height="${H}" fill="${c}" fill-opacity=".85" stroke="#fff" stroke-width="1.5"/>`;
-      if (w >= 26) h += `<text transform="translate(${x + w / 2 + 5} ${H - 12}) rotate(-90)" font-size="${w > 44 ? 15 : 13}" fill="${tc}"><tspan font-weight="600">${k0(v)}</tspan> · ${esc(o.s)}</text>`;
+      h += `<g class="bar" data-i="${i}" data-t="${esc(popis(V, i))}"><title>${esc(o.n)}</title><rect x="${x}" y="0" width="${w}" height="${H}" fill="${c}" fill-opacity=".85" stroke="#fff" stroke-width="1.5"/>`;
+      if (w >= 26) h += `<text transform="translate(${x + w / 2 + 5} ${H - 12}) rotate(-90)" font-size="${w > 44 ? 15 : 13}" fill="${tc}"><tspan font-weight="600">${hod(V, i)}</tspan> · ${esc(o.s)}</text>`;
       h += '</g>'; x += w;
     });
     const svg = svgEl(k, W, H); svg.innerHTML = h;
-    ul.innerHTML = D.O.map((o, i) => V[i] > 0 ? `<li data-i="${i}"><i style="background:${CL[i]}"></i><span>${esc(o.s)}</span><b>${k0(V[i])}</b></li>` : '').join('');
+    ul.innerHTML = D.O.map((o, i) => V[i] > 0 ? `<li data-i="${i}"><i style="background:${CL[i]}"></i><span>${esc(o.s)}</span><b>${hod(V, i)}</b></li>` : '').join('');
     const on = i => {
       svg.classList.toggle('dim', i != null);
       svg.querySelectorAll('.bar').forEach(e => e.classList.toggle('on', e.dataset.i == i));
       ul.querySelectorAll('li').forEach(e => e.classList.toggle('on', e.dataset.i == i));
-      k.info.innerHTML = i == null ? '&nbsp;' : `${esc(D.O[i].n)}: ${cz(V[i])} Kč z každých 1000 Kč`;
+      k.info.innerHTML = i == null ? '&nbsp;' : esc(popis(V, i));
     };
     [...svg.querySelectorAll('.bar'), ...ul.querySelectorAll('li')].forEach(e => { e.onmouseenter = () => on(+e.dataset.i); e.onmouseleave = () => on(null); e.onclick = () => on(+e.dataset.i); });
-    k.foot.innerHTML = D.zdroj + ' Šířka pruhu odpovídá podílu oblasti na skutečných výdajích. Vizualizace není platidlem.' +
+    k.foot.innerHTML = D.zdroj + (real ? ` Šířka pruhu odpovídá podílu oblasti na skutečných výdajích, celkem ${mld(D.ex(+cur))} v běžných cenách.` : ' Šířka pruhu odpovídá podílu oblasti na skutečných výdajích. Vizualizace není platidlem.') +
       (D.isP(+cur) ? ` Rok ${cur} je neúplný (leden až ${MN[DATA.mes[cur] - 1]}), podíly nejsou srovnatelné s celými roky.` : '') +
       (+cur <= 2012 ? ' Do roku 2012 zahrnuje i dávky v sociálním zabezpečení, které se pak přestaly vykazovat.' : '');
   }
@@ -241,7 +325,7 @@ R.bankovka = function (k) {
   function start(loop) { play.setAttribute('aria-pressed', 'true'); play.textContent = '❚❚'; if (!loop && cur === YRS[YRS.length - 1]) { cur = YRS[0]; draw(); }
     timer = setInterval(() => { if (!loop && YRS.indexOf(cur) >= YRS.length - 1) return stop(); cur = YRS[(YRS.indexOf(cur) + 1) % YRS.length]; draw(); }, loop ? 1600 : 1300); }
   prev.onclick = () => { stop(); go(-1); }; next.onclick = () => { stop(); go(1); }; play.onclick = () => timer ? stop() : start(false);
-  k.hint.textContent = 'Jak číst: šířka pruhu je podíl oblasti na každých 1000 Kč výdajů. Spusťte přehrávání (▶) a sledujte, jak se pruhy mění. Skokové změny kolem let 2012 a 2015 způsobila změna vykazování, ne skutečná změna výdajů.';
+  k.hint.textContent = real ? 'Jak číst: šířka pruhu je podíl oblasti na výdajích města, čísla jsou skutečně utracené miliardy korun. Spusťte přehrávání (▶) a sledujte, jak se rozdělení mění. Skokové změny kolem let 2012 a 2015 způsobila změna vykazování, ne skutečná změna výdajů.' : 'Jak číst: šířka pruhu je podíl oblasti na každých 1000 Kč výdajů. Spusťte přehrávání (▶) a sledujte, jak se pruhy mění. Skokové změny kolem let 2012 a 2015 způsobila změna vykazování, ne skutečná změna výdajů.';
   draw();
   if (Q.get('auto') === '1' && !(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) start(true);
 };
@@ -250,19 +334,26 @@ R.zmena = function (k) {
   const { D, Q } = k, DATA = D.DATA;
   let f = +(Q.get('od') || D.FY), t = +(Q.get('do') || D.LY);
   if (!D.done.includes(f)) f = D.FY; if (!D.done.includes(t)) t = D.LY;
-  k.hint.textContent = 'Jak číst: pruh doprava znamená, že oblast dostává z každé tisícikoruny víc než ve výchozím roce, pruh doleva méně. Jde o podíl na celku, ne o výši výdajů: oblast může dostávat menší podíl, i když se na ni utrácí víc korun.';
+  k.hint.textContent = k.real ? 'Jak číst: pruh doprava znamená, že město na oblast utratilo víc peněz než ve výchozím roce, pruh doleva méně. Částky jsou v běžných cenách, část růstu tedy jde na vrub inflace.' : 'Jak číst: pruh doprava znamená, že oblast dostává z každé tisícikoruny víc než ve výchozím roce, pruh doleva méně. Jde o podíl na celku, ne o výši výdajů: oblast může dostávat menší podíl, i když se na ni utrácí víc korun.';
   function draw() {
     const rows = [];
     D.O.forEach((o, i) => {
-      const a = DATA.z[f][i], b = DATA.z[t][i]; if (a === 0 && b === 0) return;
       const gray = i === 19 || i === 20 || (i === 12 && ((f <= 2014) !== (t <= 2014)));
+      if (k.real) {
+        const a = DATA.sk[f][i] / 1e6, b = DATA.sk[t][i] / 1e6; if (a === 0 && b === 0) return;
+        const d = b - a;
+        return rows.push({ lab: o.s, v: d, gray, txt: sg(d, Math.abs(d) < 1 ? 2 : 1) + ' mld.', tip: `${o.n}: ${mld(a, 2)} → ${mld(b, 2)}${gray ? ' (změna vykazování)' : ''}` });
+      }
+      const a = DATA.z[f][i], b = DATA.z[t][i]; if (a === 0 && b === 0) return;
       const d = b - a;
       rows.push({ lab: o.s, v: d, gray, txt: (d > 0.5 ? '+' : d < -0.5 ? '−' : '') + k0(Math.abs(d)), tip: `${o.n}: ${cz(a)} Kč → ${cz(b)} Kč z každé tisícikoruny${gray ? ' (změna vykazování)' : ''}` });
     });
     rows.sort((x, y) => y.v - x.v);
-    pruhy(k, rows, { min: 10, levy: '← menší podíl', pravy: 'větší podíl →' });
-    k.foot.innerHTML = `${D.zdroj} Změna je rozdíl v Kč z každých 1000 Kč skutečných výdajů mezi roky ${f} a ${t}. Šedé pruhy: změna vykazování, ne skutečná změna výdajů (dávky v sociálním zabezpečení do 2012, oddíl Ostatní činnosti mezi 2014 a 2015).`;
+    pruhy(k, rows, k.real ? { min: 0.3, levy: '← méně peněz', pravy: 'více peněz →' } : { min: 10, levy: '← menší podíl', pravy: 'větší podíl →' });
+    k.foot.innerHTML = `${D.zdroj} ${k.real ? `Změna skutečných výdajů mezi roky ${f} a ${t} v běžných cenách, bez očištění o inflaci (to ukazuje záložka Po inflaci).` : `Změna je rozdíl v Kč z každých 1000 Kč skutečných výdajů mezi roky ${f} a ${t}.`} Šedé pruhy: změna vykazování, ne skutečná změna výdajů (dávky v sociálním zabezpečení do 2012, oddíl Ostatní činnosti mezi 2014 a 2015).`;
   }
+  k.stav = () => `${f} až ${t}`;
+  k.csv = () => k.real ? [['Oblast', `Výdaje ${f} (mld. Kč)`, `Výdaje ${t} (mld. Kč)`, 'Změna (mld. Kč)'], ...D.O.map((o, i) => [o.n, cislo(DATA.sk[f][i] / 1e6, 3), cislo(DATA.sk[t][i] / 1e6, 3), cislo((DATA.sk[t][i] - DATA.sk[f][i]) / 1e6, 3)])] : [['Oblast', `Kč z 1000 Kč v roce ${f}`, `Kč z 1000 Kč v roce ${t}`, 'Změna (Kč)'], ...D.O.map((o, i) => [o.n, cislo(DATA.z[f][i], 1), cislo(DATA.z[t][i], 1), cislo(DATA.z[t][i] - DATA.z[f][i], 1)])];
   rozsah(k, D.done, f, t, (a, b) => { f = a; t = b; draw(); });
   draw();
 };
@@ -272,6 +363,12 @@ R.plan = function (k) {
   let o = Q.get('oblast') || '-1';
   sel(k, [['-1', 'Celkem (všechny oblasti)'], ...D.O.slice(0, 19).map((x, i) => [i, x.s])], o, v => { o = v; draw(); }, 'Oblast');
   legenda(k, [[C('plan'), 'Schválený rozpočet'], [C('acc'), 'Skutečně utraceno']]);
+  const jm = () => o === '-1' ? 'všechny oblasti' : D.O[+o].s;
+  k.stav = () => jm();
+  k.csv = () => [['Rok', 'Oblast', 'Schválený rozpočet (mil. Kč)', 'Skutečnost (mil. Kč)', 'Plnění (%)'], ...D.Y.map(y => {
+    const a = (o === '-1' ? sum(DATA.sch[y]) : DATA.sch[y][+o]) / 1000, b = (o === '-1' ? sum(DATA.sk[y]) : DATA.sk[y][+o]) / 1000;
+    return [D.obd(y), jm(), cislo(a, 1), cislo(b, 1), a > 0 ? cislo(b / a * 100, 1) : ''];
+  })];
   k.hint.textContent = 'Jak číst: světlý sloupec je schválený rozpočet na začátku roku, tmavý to, co se skutečně utratilo. Procenta pod roky říkají, kolik z plánu se utratilo. Během roku se rozpočet mění rozpočtovými opatřeními, proto může skutečnost plán i převýšit.';
   function draw() {
     const Y = D.Y, val = (m, y) => o === '-1' ? sum(m[y]) : m[y][+o], W = 1000, H = 420, L = 64, Rr = 10, T = 20, B = 60, pw = W - L - Rr, ph = H - T - B;
@@ -314,6 +411,8 @@ function vyvoj(k, abs) {
   }
   k.hint.textContent = (abs ? 'Jak číst: čáry ukazují skutečnou výši výdajů v miliardách korun (v běžných cenách, bez očištění o inflaci).' : 'Jak číst: čáry ukazují, kolik korun z každé tisícikoruny výdajů šlo na vybranou oblast.') + ' Oblasti přidáte nebo uberete kliknutím na štítky nahoře, po najetí na rok se zobrazí hodnoty vybraných oblastí.';
   k.foot.innerHTML = D.zdroj + ' ' + (abs ? 'Skutečné výdaje v běžných cenách.' : 'Kč z každých 1000 Kč skutečných výdajů.') + (D.PY ? ` Neúplný rok ${D.PY} v grafu není.` : '') + ' Oddíl Ostatní činnosti mění vykazování mezi 2014 a 2015.';
+  k.stav = () => '';
+  k.csv = () => [['Rok', ...D.O.slice(0, 19).map(o => o.n + (abs ? ' (mld. Kč)' : ' (Kč z 1000 Kč)'))], ...Y.map(y => [y, ...D.O.slice(0, 19).map((o, i) => cislo(gv(y, i), abs ? 3 : 1))])];
   chips(); draw();
 }
 R.vyvoj = k => vyvoj(k, false);
@@ -325,6 +424,7 @@ R.prijmy = function (k) {
   const { D, C } = k, Y = D.done.filter(y => D.inc(y) != null);
   if (!Y.length) return bezDat(k);
   const inc = Y.map(D.inc), ex = Y.map(D.ex);
+  k.csv = () => [['Rok', 'Příjmy (mld. Kč)', 'Výdaje (mld. Kč)', 'Saldo (mld. Kč)'], ...D.Y.filter(y => D.inc(y) != null).map(y => [D.obd(y), cislo(D.inc(y), 3), cislo(D.ex(y), 3), cislo(D.inc(y) - D.ex(y), 3)])];
   cary(k, Y, [{ name: 'Příjmy', c: C('plus'), v: inc, fmt: mld }, { name: 'Výdaje', c: C('minus'), v: ex, fmt: mld }], {
     osa: v => cz(v, 0) + ' mld.', min: 1, R: 160,
     roky: (y, j) => { const d = inc[j] - ex[j]; return `${y}: příjmy ${mld(inc[j])}, výdaje ${mld(ex[j])}, ${d >= 0 ? 'přebytek' : 'schodek'} ${mld(Math.abs(d))}`; }
@@ -337,6 +437,7 @@ R.cashflow = function (k) {
   const { D, C } = k, Y = D.done.filter(y => D.inc(y) != null);
   if (!Y.length) return bezDat(k);
   const W = 1000, H = 420, L = 64, Rr = 20, T = 24, B = 40, pw = W - L - Rr, ph = H - T - B, n = Y.length, bw = pw / n;
+  k.csv = () => [['Rok', 'Příjmy (mld. Kč)', 'Výdaje (mld. Kč)', 'Saldo (mld. Kč)'], ...D.Y.filter(y => D.inc(y) != null).map(y => [D.obd(y), cislo(D.inc(y), 3), cislo(D.ex(y), 3), cislo(D.inc(y) - D.ex(y), 3)])];
   const inc = Y.map(D.inc), ex = Y.map(D.ex), d = Y.map((y, j) => inc[j] - ex[j]); let c = 0; const cum = d.map(v => c += v);
   const st = nice(Math.max(...d.map(Math.abs), .1) * 2 / 5), lo = Math.min(0, Math.floor(Math.min(...d) * 1.1 / st)) * st, hi = Math.max(0, Math.ceil(Math.max(...d) * 1.1 / st)) * st;
   const YY = v => T + (hi - v) / (hi - lo) * ph;
@@ -357,6 +458,7 @@ R.inflace = function (k) {
   if (!D.B) return bezDat(k, 'Chybí údaje o inflaci (data/inflace.csv).');
   const Y = D.done.filter(y => y <= D.B), nom = Y.map(D.ex), real = Y.map(y => D.ex(y) * D.F(y));
   legenda(k, [[C('nom'), 'v běžných cenách', 1], [C('fg'), `v cenách roku ${D.B}`, 1]]);
+  k.csv = () => [['Rok', 'Inflace (%)', 'Výdaje v běžných cenách (mld. Kč)', `Výdaje v cenách roku ${D.B} (mld. Kč)`], ...Y.map((y, j) => [y, cislo(D.DATA.infl[y], 1), cislo(nom[j], 3), cislo(real[j], 3)])];
   cary(k, Y, [{ name: 'běžné ceny', c: C('nom'), v: nom, fmt: mld, w: 2.5, r: 3.5 }, { name: `ceny ${D.B}`, c: C('fg'), v: real, fmt: mld }], {
     osa: v => cz(v, 0) + ' mld.', min: 1, R: 160,
     roky: (y, j) => `${y}: ${mld(nom[j])} v běžných cenách, ${mld(real[j])} v cenách roku ${D.B}`
@@ -386,12 +488,84 @@ R.rust = function (k) {
     pruhy(k, rows, { min: 20, levy: '← reálně méně', pravy: 'reálně více →' });
     k.foot.innerHTML = `${D.zdroj} Skutečné výdaje let ${f} a ${t} přepočtené do cen roku ${D.B} průměrnou roční inflací ČSÚ. Nejsou zahrnuty oblasti s nulovými výdaji v jednom z let.`;
   }
+  k.stav = () => `${f} až ${t}`;
+  k.csv = () => [['Oblast', `Výdaje ${f} v cenách roku ${D.B} (mld. Kč)`, `Výdaje ${t} v cenách roku ${D.B} (mld. Kč)`, 'Reálná změna (%)'], ...D.O.slice(0, 19).map((o, i) => {
+    const a = DATA.sk[f][i] * D.F(f) / 1e6, b = DATA.sk[t][i] * D.F(t) / 1e6; return [o.n, cislo(a, 3), cislo(b, 3), a > 0.01 ? cislo((b / a - 1) * 100, 1) : ''];
+  })];
   rozsah(k, ys, f, t, (a, b) => { f = a; t = b; draw(); });
   draw();
 };
 
+/* ---------- dashboard: klíčová čísla nahoře a grafy v záložkách, vše v jednom iframu ---------- */
+const ZALOZKY = [
+  { id: 'penize', nazev: 'Na co jdou peníze', p: [['bankovka', 'Rozdělení v roce'], ['zmena', 'Změna mezi roky']], tisic: 1 },
+  { id: 'oblasti', nazev: 'Vývoj oblastí', p: [['vydaje', '']], tisic: 1 },
+  { id: 'hospodareni', nazev: 'Příjmy a výdaje', p: [['prijmy', 'Příjmy a výdaje'], ['cashflow', 'Přebytek a schodek']] },
+  { id: 'plan', nazev: 'Plán a skutečnost', p: [['plan', '']] },
+  { id: 'inflace', nazev: 'Po inflaci', p: [['inflace', 'Celkové výdaje'], ['rust', 'Podle oblastí']] },
+];
+/* staré kotvy kapitol z dřívější podoby přehledu */
+const KOTVY = { 'k-prehled': 'bankovka', 'k-hospodareni': 'prijmy', 'k-oblasti': 'bankovka', 'k-inflace': 'inflace', prehled: 'bankovka', vyvoj: 'vydaje' };
+
+function cisla(D, C) {
+  const DATA = D.DATA, dl = (c, t, v, sm) => `<div style="--c:${c}"><span>${t}</span><b>${v}</b><small>${sm}</small></div>`;
+  const y = D.PY || D.LY, i = D.inc(y), e = D.ex(y), s = i - e, pr = (a, b) => b ? `${Math.round(a / b * 100)} % rozpočtu` : '';
+  const l = D.LY, sl = D.inc(l) - D.ex(l);
+  let h = dl(C('plus'), `Příjmy ${y}`, mld(i), pr(i, D.incS(y))) + dl(C('minus'), `Výdaje ${y}`, mld(e), pr(e, D.exS(y))) +
+    dl(s >= 0 ? C('plus') : C('minus'), `${s >= 0 ? 'Přebytek' : 'Schodek'} ${y}`, mld(Math.abs(s)), D.PY ? `leden až ${MN[DATA.mes[y] - 1]}` : 'celý rok');
+  if (D.PY) h += dl(sl >= 0 ? C('plus') : C('minus'), `${sl >= 0 ? 'Přebytek' : 'Schodek'} ${l}`, mld(Math.abs(sl)), `příjmy ${cz(D.inc(l))} · výdaje ${cz(D.ex(l))}`);
+  const rz = DATA.rozvaha;
+  if (rz) {
+    const [ry, rm] = rz.obdobi.split('-').map(Number), kd = new Date(ry, rm, 0).toLocaleDateString('cs-CZ');
+    h += dl(C('acc'), 'Majetek', mld(rz.majetek / 1e6, 0), 'k ' + kd) + dl(C('minus'), 'Dluh', mld(rz.dluh / 1e6), 'k ' + kd);
+  }
+  return h;
+}
+
+function dashboard(el, Q, D, o = {}) {
+  const C = barva(), Qk = new URLSearchParams(); if (Q.get('tema')) Qk.set('tema', Q.get('tema'));
+  /* přepínač „na 1000 Kč“: výchozí jsou skutečné částky, zaškrtnutím se oblasti přepočtou na každou tisícikorunu */
+  let tisic = Q.get('mira') === 'tisic' || /^#vyvoj$/.test(location.hash);
+  el.classList.add('dash');
+  el.innerHTML = `<div class="dl dl-mala" aria-label="Klíčová čísla">${cisla(D, C)}</div>
+<div class="zalozky" role="tablist" aria-label="Grafy">${ZALOZKY.map(z => `<button type="button" role="tab" id="z-${z.id}" data-z="${z.id}" aria-selected="false">${z.nazev}</button>`).join('')}</div>
+<section class="panel" role="tabpanel"></section>
+<p class="dash-pata">Data: <a href="https://monitor.statnipokladna.gov.cz/ucetni-jednotka/44992785" target="_blank" rel="noopener">MONITOR Státní pokladny</a>, do ${D.konec}, aktualizace každý týden.
+ Všechna data: <button type="button" data-v="oblasti">výdaje podle oblastí (CSV)</button> · <button type="button" data-v="celkem">příjmy, výdaje a inflace po letech (CSV)</button> · <a href="${new URL('data.json', location.href).href}" download="brno-rozpocet.json">JSON</a>${o.odkaz ? ` · <a href="${o.odkaz}" target="_blank" rel="noopener">otevřít v plné velikosti ↗</a>` : ''}</p>`;
+  const panel = el.querySelector('.panel'), tabs = [...el.querySelectorAll('[role=tab]')];
+  el.querySelectorAll('[data-v]').forEach(b => b.onclick = () => ulozit(vseCsv(D)[b.dataset.v], `brno-rozpocet-${b.dataset.v}.csv`, 'text/csv;charset=utf-8'));
+  const najdi = g => ZALOZKY.find(z => z.p.some(p => p[0] === g));
+  function ukaz(g, fokus) {
+    const z = najdi(g) || ZALOZKY[0]; if (!najdi(g)) g = z.p[0][0];
+    tabs.forEach(t => { const on = t.dataset.z === z.id; t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; if (on && fokus) t.focus(); });
+    panel.setAttribute('aria-labelledby', 'z-' + z.id);
+    panel.innerHTML = ''; const sec = document.createElement('div'); panel.appendChild(sec);
+    if (z.tisic) Qk.set('mira', tisic ? 'tisic' : 'kc'); else Qk.delete('mira');
+    const k = karta(sec, z.tisic && g === 'vydaje' && tisic ? 'vyvoj' : g, Qk, D, { kompakt: true });
+    if (z.tisic) {
+      const l = document.createElement('label'); l.className = 'prep';
+      l.innerHTML = `<input type="checkbox" ${tisic ? 'checked' : ''}> Přepočíst na 1000 Kč`;
+      l.querySelector('input').onchange = e => { tisic = e.target.checked; ukaz(g); };
+      k.ctl.prepend(l);
+    }
+    if (z.p.length > 1) {
+      const seg = document.createElement('div'); seg.className = 'seg'; seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Pohled');
+      z.p.forEach(([id, t]) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.setAttribute('aria-pressed', id === g); b.onclick = () => ukaz(id); seg.appendChild(b); });
+      k.ctl.prepend(seg);
+    }
+    if (o.hash !== false) history.replaceState(null, '', '#' + k.el.dataset.graf);
+  }
+  tabs.forEach((t, i) => {
+    t.onclick = () => ukaz(ZALOZKY[i].p[0][0]);
+    t.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); ukaz(ZALOZKY[(i + d + tabs.length) % tabs.length].p[0][0], true); } };
+  });
+  const zHash = () => { const h = decodeURIComponent(location.hash.slice(1)); if (h === 'vyvoj') tisic = true; return KOTVY[h] || (GRAFY[h] ? h : null); };
+  window.addEventListener('hashchange', () => { const g = zHash(); if (g && g !== panel.querySelector('.karta')?.dataset.graf) ukaz(g); });
+  ukaz(zHash() || Q.get('graf') || 'bankovka');
+}
+
 window.Rozpocet = {
-  GRAFY, priprav, karta, CL,
+  GRAFY, priprav, karta, dashboard, ZALOZKY, CL, VYSKA_DASH: 980,
   nacti: (cesta = 'data.json') => fetch(cesta, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(priprav),
   tema: Q => { const t = Q.get('tema'); document.documentElement.dataset.tema = t === 'tmave' ? 'tmave' : t === 'auto' ? 'auto' : 'svetle'; }
 };
