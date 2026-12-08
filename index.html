@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="cs" data-tema="svetle"><head><meta charset="utf-8"><title>Hospodaření města Brna v číslech</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="description" content="Příjmy, výdaje a rozpočet Statutárního města Brna od roku 2010 podle dat MONITORu Státní pokladny. Interaktivní grafy, data se aktualizují automaticky.">
+<meta name="description" content="Příjmy, výdaje a rozpočet Statutárního města Brna od roku 2010 podle dat MONITORu Státní pokladny. Interaktivní grafy, data ke stažení, aktualizace každý týden.">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@400;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="spolecne/styl.css">
@@ -9,23 +9,10 @@
 <header class="hlava"><div class="obal">
   <p class="stitek">Statutární město Brno · otevřená data</p>
   <h1>Hospodaření Brna v číslech</h1>
-  <p class="lead" id="lead">Kolik město vybírá a utrácí, na co peníze jdou a jak se to mění v čase. Podle údajů o skutečném plnění rozpočtu z MONITORu Státní pokladny.</p>
+  <p class="lead">Kolik město vybírá a utrácí, na co peníze jdou a jak se to mění v čase. Podle údajů o skutečném plnění rozpočtu z MONITORu Státní pokladny.</p>
 </div></header>
-<nav class="nav" aria-label="Kapitoly"><div class="obal">
-  <a href="#k-prehled">Přehled</a><a href="#k-hospodareni">Příjmy a výdaje</a><a href="#k-oblasti">Na co jdou peníze</a><a href="#k-inflace">Po inflaci</a><a href="#k-metodika">Metodika a vložení</a>
-</div></nav>
 <main class="obal">
-  <h2 class="kapitola" id="k-prehled">Přehled</h2>
-  <div class="mrizka"><section id="prehled"></section></div>
-
-  <h2 class="kapitola" id="k-hospodareni">Příjmy a výdaje</h2>
-  <div class="mrizka"><section id="prijmy"></section><section id="cashflow"></section><section id="plan"></section></div>
-
-  <h2 class="kapitola" id="k-oblasti">Na co jdou peníze</h2>
-  <div class="mrizka"><section id="bankovka"></section><section id="zmena"></section><section id="vyvoj"></section><section id="vydaje"></section></div>
-
-  <h2 class="kapitola" id="k-inflace">Po očištění o inflaci</h2>
-  <div class="mrizka"><section id="inflace"></section><section id="rust"></section></div>
+  <div id="dash"></div>
 
   <h2 class="kapitola" id="k-metodika">Metodika a vložení</h2>
   <div class="metodika">
@@ -34,10 +21,13 @@
     <p><b>Konsolidace:</b> převody mezi vlastními účty a fondy města (paragraf 6330) se nezapočítávají, jinak by se tytéž peníze objevily v příjmech i výdajích dvakrát. Čísla proto odpovídají souhrnným údajům v MONITORu.</p>
     <p><b>Oblasti</b> jsou oddíly odvětvového třídění rozpočtové skladby (podle prvních dvou číslic paragrafu). Mezi lety 2014 a 2015 se změnilo vykazování oddílu Ostatní činnosti, dávky v sociálním zabezpečení se vykazovaly jen do roku 2012.</p>
     <p><b>Inflace:</b> přepočet do stálých cen průměrnou roční mírou inflace ČSÚ (index spotřebitelských cen). Obecná inflace není inflací nákladů města.</p>
-    <h3>Grafy k vložení</h3>
-    <p>Každý graf je samostatná stránka, kterou lze vložit jako iframe. Doporučená výška platí pro šířku kolem 1000 px, na mobilu je graf vyšší.</p>
+    <p><b>Stažení:</b> pod každým grafem lze stáhnout obrázek (PNG, SVG) a data zobrazená v grafu (CSV). Pod přehledem jsou kompletní data ke stažení. CSV používají středník a desetinnou čárku, v Excelu se otevřou rovnou.</p>
+    <h3>Vložení na web</h3>
+    <p><b>Celý přehled</b> v jednom iframu (záložky, stahování):</p>
+    <code class="kod" id="kod-dash"></code>
+    <p><b>Jednotlivé grafy</b>, třeba jako ilustrace k textu článku. Doporučená výška platí pro šířku kolem 1000 px.</p>
     <table><thead><tr><th>Graf</th><th>Adresa</th><th>Výška</th></tr></thead><tbody id="tab"></tbody></table>
-    <p>Volby v adrese pro všechny grafy: <code>&amp;nadpis=0</code> skryje nadpis, <code>&amp;ovladani=0</code> ovládání, <code>&amp;popis=0</code> rámeček „Jak číst“, <code>&amp;tema=tmave</code> tmavý vzhled. Další parametry jsou v <a href="https://github.com/opendatabrno/rozpocet#readme">README</a>.</p>
+    <p>Volby v adrese pro všechny grafy: <code>&amp;nadpis=0</code> skryje nadpis, <code>&amp;ovladani=0</code> ovládání, <code>&amp;popis=0</code> rámeček „Jak číst“, <code>&amp;stahnout=0</code> odkazy ke stažení, <code>&amp;tema=tmave</code> tmavý vzhled. Další parametry jsou v <a href="https://github.com/opendatabrno/rozpocet#readme">README</a>.</p>
   </div>
 </main>
 <footer class="paticka"><div class="obal">Data: MONITOR Státní pokladny (MF ČR) · Zpracování: data.Brno, <a href="https://github.com/opendatabrno/rozpocet">zdrojový kód a data</a> · <a href="https://data.brno.cz/pages/rozpocet-mesta">Článek na data.brno.cz</a></div></footer>
@@ -46,17 +36,15 @@
 const Q = new URLSearchParams(location.search);
 Rozpocet.tema(Q);
 Rozpocet.nacti().then(D => {
-  const base = new URL('brno-grafy.html', location.href).href;
+  if (location.hash === '#k-metodika') Rozpocet.dashboard(document.getElementById('dash'), Q, D, { hash: false });
+  else Rozpocet.dashboard(document.getElementById('dash'), Q, D);
+  const base = new URL('./', location.href).href;
+  document.getElementById('kod-dash').textContent = `<iframe src="${base}brno-dashboard.html" width="100%" height="${Rozpocet.VYSKA_DASH}" style="border:0" title="Hospodaření Brna v číslech" loading="lazy"></iframe>`;
   Object.entries(Rozpocet.GRAFY).forEach(([id, g]) => {
-    const el = document.getElementById(id); if (!el) return;
-    Rozpocet.karta(el, id, new URLSearchParams(), D);
-    const url = `${base}?graf=${id}`;
-    const d = document.createElement('details'); d.className = 'vlozit';
-    d.innerHTML = `<summary>Vložit na web</summary><code>&lt;iframe src="${url}" width="100%" height="${g.vyska}" style="border:0" title="${g.nadpis}" loading="lazy"&gt;&lt;/iframe&gt;</code>`;
-    el.appendChild(d);
+    const url = `${base}brno-grafy.html?graf=${id}`;
     document.getElementById('tab').insertAdjacentHTML('beforeend', `<tr><td>${g.nadpis}</td><td><a href="${url}"><code>brno-grafy.html?graf=${id}</code></a></td><td>${g.vyska} px</td></tr>`);
   });
   document.getElementById('aktual').textContent = `Poslední data: ${D.konec}, staženo ${new Date(D.DATA.generovano).toLocaleDateString('cs-CZ')}.`;
-  if (location.hash) document.querySelector(location.hash)?.scrollIntoView();
+  if (location.hash === '#k-metodika') document.getElementById('k-metodika').scrollIntoView();
 }).catch(() => { document.querySelector('main').insertAdjacentHTML('afterbegin', '<p>Data se nepodařilo načíst (data.json).</p>'); });
 </script></body></html>

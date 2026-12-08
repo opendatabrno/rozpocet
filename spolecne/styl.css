@@ -84,3 +84,61 @@ body.vlozeny{padding:12px 14px calc(10px + env(safe-area-inset-bottom,0px));max-
 .metodika{max-width:860px}.metodika h3{margin:22px 0 6px;font-size:18px;text-transform:uppercase}
 .metodika table{border-collapse:collapse;width:100%;font-size:14px}.metodika td,.metodika th{border-bottom:1px solid var(--line);padding:5px 6px;text-align:left;vertical-align:top}
 .paticka{border-top:1px solid var(--line);margin-top:48px;padding:20px 0 30px;color:var(--mut);font-size:14px}
+
+/* stahování dat a obrázků */
+.stahni{display:flex;flex-wrap:wrap;align-items:center;gap:2px 4px;font-size:13px;color:var(--mut);margin-top:6px}
+.stahni button,.dash-pata button{font:inherit;color:var(--acc);background:none;border:0;padding:2px 4px;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.stahni button:hover,.dash-pata button:hover{color:var(--acc2)}
+
+/* kompaktní karta v dashboardu */
+.karta.kompakt .kh{margin-bottom:10px}
+.karta.kompakt h2{font-size:clamp(19px,2.6vw,24px)}
+.karta.kompakt .sub{font-size:14px;margin-top:3px}
+.karta.kompakt .ctl{margin-bottom:8px}
+.karta.kompakt .info{margin:4px 0 2px;font-size:14px}
+.karta.kompakt .seznam{margin-top:4px;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:0 16px;font-size:13.5px}
+.karta.kompakt .seznam li{padding:2px 2px}
+.pata{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:4px 16px;margin-top:6px}
+.pata .stahni{margin-top:0}
+.jak{flex:1;min-width:260px;font-size:13px;color:var(--mut)}
+.jak summary{cursor:pointer;padding:2px 0;width:max-content;max-width:100%}
+.pata{position:relative}
+/* rozbalený popis se zobrazí nad grafem, aby se dashboard v iframu s pevnou výškou neprodloužil */
+.jak-obsah{position:absolute;left:0;right:0;bottom:calc(100% + 6px);z-index:3;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px 12px;box-shadow:0 6px 24px rgba(0,0,0,.14)}
+.jak .hint{font-size:14px;color:var(--fg);margin-top:0}
+.jak footer{margin-top:6px}
+
+/* dashboard: čísla, záložky, panel */
+.dash .dl-mala{grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px;margin-bottom:14px}
+.dash .dl-mala>div{padding:9px 12px 8px}
+.dash .dl-mala span{font-size:12px}
+.dash .dl-mala b{font-size:clamp(20px,2.4vw,25px);margin:2px 0 1px}
+.dash .dl-mala small{font-size:12.5px}
+.zalozky{display:flex;gap:2px;border-bottom:2px solid var(--line);margin-bottom:14px;overflow-x:auto;scrollbar-width:thin}
+.zalozky button{font:inherit;font-size:15px;font-weight:600;color:var(--mut);background:none;border:0;border-bottom:3px solid transparent;margin-bottom:-2px;padding:8px 14px 7px;cursor:pointer;white-space:nowrap;text-transform:uppercase;letter-spacing:.03em}
+.zalozky button:hover{color:var(--fg);background:var(--soft)}
+.zalozky button[aria-selected="true"]{color:var(--acc);border-bottom-color:var(--acc)}
+.seg{display:inline-flex;border-radius:4px;overflow:hidden;background:var(--soft);padding:2px;gap:2px}
+.seg button{font:inherit;font-size:14px;color:var(--fg);background:none;border:0;border-radius:3px;padding:6px 12px;cursor:pointer}
+.seg button:hover{background:var(--soft2)}
+.seg button[aria-pressed="true"]{background:var(--acc);color:var(--bg)}
+.dash-pata{margin:12px 0 0;padding-top:8px;border-top:1px solid var(--line);font-size:13px;color:var(--mut)}
+.dash-pata button{padding:0 2px}
+.dashboard .dash{border:1px solid var(--line);border-radius:8px;padding:16px 18px 12px;box-shadow:var(--stin)}
+.kod{display:block;margin:4px 0 12px;padding:8px;background:var(--soft);border-radius:4px;white-space:pre-wrap;word-break:break-all;font-size:12px}
+.prep{display:inline-flex;align-items:center;gap:7px;font-size:14px !important;color:var(--fg) !important;padding:6px 10px;border-radius:4px;background:var(--soft);cursor:pointer;user-select:none}
+.prep input{width:16px;height:16px;margin:0;accent-color:var(--acc);cursor:pointer}
+@media (max-width:600px){
+ .dash .dl-mala{grid-template-columns:repeat(3,1fr);gap:6px}
+ .dash .dl-mala>div{padding:6px 8px 6px 10px}
+ .dash .dl-mala span{font-size:10.5px;letter-spacing:.02em}
+ .dash .dl-mala b{font-size:16px}
+ .dash .dl-mala small{display:none}
+ .zalozky button{font-size:14px;padding:8px 10px 7px}
+ .karta.kompakt .seznam{grid-template-columns:1fr 1fr;gap:0 10px;font-size:12.5px}
+ .karta.kompakt .seznam li{grid-template-columns:9px 1fr auto;gap:5px}
+ .karta.kompakt .seznam li i{width:9px;height:9px}
+ .karta.kompakt .seznam span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .karta.kompakt .chipy{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin}
+ .karta.kompakt .chip{flex:none}
+}

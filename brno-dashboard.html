@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="cs" data-tema="svetle"><head><meta charset="utf-8"><title>Hospodaření Brna v číslech · dashboard</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Dashboard k vložení: příjmy, výdaje a rozpočet Statutárního města Brna podle dat MONITORu Státní pokladny.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="spolecne/styl.css">
+</head><body class="vlozeny">
+<div id="dash"></div>
+<script src="spolecne/grafy.js"></script>
+<script>
+/* Celý přehled v jednom iframu: klíčová čísla a grafy v záložkách. Úvodní graf: ?graf=plan nebo #plan, vzhled: &tema=tmave|auto */
+const Q = new URLSearchParams(location.search), el = document.getElementById('dash');
+Rozpocet.tema(Q);
+Rozpocet.nacti().then(D => {
+  Rozpocet.dashboard(el, Q, D, { odkaz: window.self !== window.top ? new URL('./', location.href).href : null, hash: window.self === window.top });
+  const hl = () => parent.postMessage({ typ: 'rozpocet-vyska', graf: 'dashboard', vyska: document.documentElement.scrollHeight }, '*');
+  new ResizeObserver(hl).observe(document.body); hl();
+}).catch(() => { el.innerHTML = '<p>Data se nepodařilo načíst (data.json).</p>'; });
+</script></body></html>
