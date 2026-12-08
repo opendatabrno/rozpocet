@@ -1,33 +1,61 @@
-# Výdaje Brna na tisícikoruně
+# Hospodaření Brna v číslech
 
-Grafy se načítají z `data.json`, který se při každém nasazení sestaví z exportů v `data/`.
+Interaktivní přehled příjmů, výdajů a rozpočtu Statutárního města Brna od roku 2010. Grafy se vkládají
+do článku na [data.brno.cz](https://data.brno.cz/pages/rozpocet-mesta) jako iframe, celý přehled je na
+https://opendatabrno.github.io/rozpocet/.
 
-## Jednorázové nastavení
-1. Zkopírujte všech 17 exportů (`Odvětvový_rozklikávací_rozpočet_pro_výdaje_RRRR-MM.xlsx`) do složky `data/`.
-2. GitHub → Settings → Pages → Build and deployment → Source: **GitHub Actions**.
-3. Pokud v repozitáři už je jiný workflow pro Pages, smažte ho (jinak se budou nasazení přebíjet).
-4. Commit a push do větve `main`.
+## Data se aktualizují sama
 
-## Každý rok
-1. V Monitoru stáhněte export „Odvětvový rozklikávací rozpočet pro výdaje“ pro Statutární město Brno, období prosinec.
-2. Soubor pojmenujte `Odvětvový_rozklikávací_rozpočet_pro_výdaje_2026-12.xlsx` (rok a měsíc na konci názvu) a dejte do `data/`.
-3. Commit a push. Workflow sám sestaví data a nasadí web (cca 1 minuta).
+Skript [`scripts/build_data.py`](scripts/build_data.py) stáhne z [datového katalogu MONITORu](https://monitor.statnipokladna.gov.cz/datovy-katalog/transakcni-data)
+výkaz FIN 2-12 M (plnění rozpočtu ÚSC) za každý rok od 2010, vybere řádky Brna (IČO 44992785) a sestaví `data.json`.
+Workflow [`static.yml`](.github/workflows/static.yml) ho spouští každé pondělí, při každém pushi do `main`
+a ručně (Actions → Sestavení dat a nasazení webu → Run workflow). Když MONITOR zveřejní další měsíc,
+na webu se objeví nejpozději do týdne. Nic se nemusí stahovat ani nahrávat ručně.
 
-Pro každý rok se použije soubor s nejvyšším měsícem, takže starší neúplný export (např. `2026-08`) nemusíte mazat.
-Když se něco nesrovná (jiný formát, nesedí součty), workflow skončí chybou a na webu zůstanou původní data.
+Když se něco nesrovná (změní se formát dat, chybí rok, součty jsou mimo rozsah), workflow skončí chybou
+a na webu zůstanou předchozí data.
 
-## Příjmy (volitelné, pro graf příjmů a výdajů)
-Přidejte i export „Souhrnný rozklikávací rozpočet“ (období prosinec každého roku) pro Statutární město Brno. V názvu musí být slovo `Souhrnný` a na konci `RRRR-MM.xlsx`, například `Souhrnný rozklikávací rozpočet 2025-12.xlsx`. Bez nich graf příjmů ukáže jen hlášku, že data chybí.
+**Jednou ročně (leden):** do [`data/inflace.csv`](data/inflace.csv) doplňte průměrnou roční míru inflace
+za uplynulý rok ([ČSÚ](https://csu.gov.cz/inflace-spotrebitelske-ceny)). Bez ní grafy po očištění o inflaci
+končí předchozím rokem.
 
-## Odkazy na grafy
-Adresa `brno-grafy.html` s parametrem `graf`:
-- `?graf=zmena` kdo získal a kdo ztratil z tisícovky (volitelně `&od=2010&do=2025`)
-- `?graf=plan` schválený rozpočet a skutečnost (volitelně `&oblast=0`)
-- `?graf=vyvoj` vývoj podílu oblastí na tisícikoruně (volitelně `&oblasti=0,2,5`)
-- `?graf=vydaje` skutečná velikost výdajů podle oblastí v mld. Kč
-- `?graf=prijmy` příjmy a výdaje města v mld. Kč
-- `?graf=cashflow` roční saldo (příjmy minus výdaje) v mld. Kč
-Pro všechny: `&nadpis=0` skryje nadpis, `&ovladani=0` skryje ovládací prvky. Bankovka: `brno-bankovka-vyvoj-2010-2026.html` (`?rok=2016`, `&auto=1`).
+### Jak se čísla počítají
+- **Výdaje** = položky tříd 5 a 6, **příjmy** = třídy 1–4, vždy sloupec „výsledek od počátku roku“.
+- **Konsolidace:** převody mezi vlastními účty a fondy města (paragraf 6330, kromě položek 4131, 4132 a 5341)
+  se vynechávají, aby se tytéž peníze nepočítaly dvakrát. Výsledek přesně odpovídá exportům „Odvětvový“
+  a „Souhrnný rozklikávací rozpočet“ z MONITORu, které se používaly dřív (ověřeno pro 2010–2026).
+- **Oblasti** = oddíly odvětvového třídění (první dvě číslice paragrafu), 31 a 32 se slučují do Školství.
+
+## Stránky a grafy k vložení
+
+| Adresa | Co obsahuje | Výška iframe |
+|---|---|---|
+| `index.html` | celý přehled (dashboard) se všemi grafy, metodikou a kódy pro vložení | – |
+| `brno-grafy.html?graf=prehled` | **Hospodaření Brna v kostce**: příjmy, výdaje a saldo letos a za poslední celý rok | 750 |
+| `brno-grafy.html?graf=prijmy` | **Příjmy a výdaje města** po letech | 720 |
+| `brno-grafy.html?graf=cashflow` | **Přebytek, nebo schodek?** roční saldo | 740 |
+| `brno-grafy.html?graf=plan` | **Kolik se naplánovalo a kolik utratilo** (`&oblast=0`) | 820 |
+| `brno-grafy.html?graf=bankovka` | **Kam jde každá tisícikoruna** (`&rok=2016`, `&auto=1`) | 1020 |
+| `brno-grafy.html?graf=zmena` | **Kdo získal a kdo ztratil z každé tisícikoruny** (`&od=2010&do=2025`) | 1060 |
+| `brno-grafy.html?graf=vyvoj` | **Jak se mění podíl oblastí na výdajích** (`&oblasti=0,2,5`) | 870 |
+| `brno-grafy.html?graf=vydaje` | **Kolik město utrácí za jednotlivé oblasti** (`&oblasti=0,2,5`) | 870 |
+| `brno-grafy.html?graf=inflace` | **Víc korun, nebo víc peněz?** výdaje v běžných a stálých cenách | 750 |
+| `brno-grafy.html?graf=rust` | **Kde výdaje rostly i po inflaci** (`&od=2015&do=2025`) | 960 |
+
+Pro všechny: `&nadpis=0` skryje nadpis, `&ovladani=0` ovládání, `&popis=0` rámeček „Jak číst“,
+`&tema=tmave` tmavý vzhled (`&tema=auto` podle zařízení). Výchozí je světlý vzhled, aby graf ladil s článkem.
+Stránka posílá rodičovskému oknu zprávu `{typ: 'rozpocet-vyska', vyska}`, web s podporou si podle ní může iframe zvětšit.
+
+Starší adresy fungují dál: `brno-bankovka-vyvoj-2010-2026.html` přesměruje na `graf=bankovka`,
+`brno-po-inflaci.html` na kapitolu o inflaci v přehledu.
+
+Nadpisy, podtituly a doporučené výšky jsou na jednom místě v `GRAFY` v [`spolecne/grafy.js`](spolecne/grafy.js),
+barvy a písmo v [`spolecne/styl.css`](spolecne/styl.css). Každá oblast má ve všech grafech stejnou barvu.
 
 ## Místní náhled
-`python scripts/build_data.py` a pak `python -m http.server` (stránky načítají `data.json`, přes `file://` nefungují).
+```
+python scripts/build_data.py
+python -m http.server
+```
+a otevřít http://localhost:8000/ (stránky načítají `data.json`, přes `file://` nefungují).
+První spuštění stáhne asi 400 MB do `.cache/` (není v gitu), další už jen nové měsíce.
