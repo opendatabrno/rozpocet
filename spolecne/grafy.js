@@ -524,8 +524,8 @@ function cisla(D, C) {
 
 function dashboard(el, Q, D, o = {}) {
   const C = barva(), Qk = new URLSearchParams(); if (Q.get('tema')) Qk.set('tema', Q.get('tema'));
-  /* přepínač „na 1000 Kč“: výchozí jsou skutečné částky, zaškrtnutím se oblasti přepočtou na každou tisícikorunu */
-  let tisic = Q.get('mira') === 'tisic' || /^#vyvoj$/.test(location.hash);
+  /* přepínač „na 1000 Kč“: výchozí je přepočet na každou tisícikorunu, odškrtnutím se ukážou skutečné částky v miliardách */
+  let tisic = Q.get('mira') !== 'kc' && location.hash !== '#vydaje';
   el.classList.add('dash');
   el.innerHTML = `<div class="dl dl-mala" aria-label="Klíčová čísla">${cisla(D, C)}</div>
 <div class="zalozky" role="tablist" aria-label="Grafy">${ZALOZKY.map(z => `<button type="button" role="tab" id="z-${z.id}" data-z="${z.id}" aria-selected="false">${z.nazev}</button>`).join('')}</div>
@@ -559,7 +559,7 @@ function dashboard(el, Q, D, o = {}) {
     t.onclick = () => ukaz(ZALOZKY[i].p[0][0]);
     t.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); ukaz(ZALOZKY[(i + d + tabs.length) % tabs.length].p[0][0], true); } };
   });
-  const zHash = () => { const h = decodeURIComponent(location.hash.slice(1)); if (h === 'vyvoj') tisic = true; return KOTVY[h] || (GRAFY[h] ? h : null); };
+  const zHash = () => { const h = decodeURIComponent(location.hash.slice(1)); if (h === 'vyvoj') tisic = true; if (h === 'vydaje') tisic = false; return KOTVY[h] || (GRAFY[h] ? h : null); };
   window.addEventListener('hashchange', () => { const g = zHash(); if (g && g !== panel.querySelector('.karta')?.dataset.graf) ukaz(g); });
   ukaz(zHash() || Q.get('graf') || 'bankovka');
 }
